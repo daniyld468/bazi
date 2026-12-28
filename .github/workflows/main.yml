@@ -23,9 +23,6 @@ jobs:
           distribution: temurin
           java-version: 21
 
-      - name: Ensure Android SDK is ready
-        uses: android-actions/setup-android@v3
-
       - name: Install web dependencies and build
         run: |
           npm install --legacy-peer-deps
@@ -57,10 +54,15 @@ jobs:
             done
           fi
 
-      - name: Set Android SDK path and build Debug APK
+      - name: Build Debug APK
         working-directory: android
         run: |
-          echo "sdk.dir=${ANDROID_HOME:-$ANDROID_SDK_ROOT}" > local.properties
+          SDK_DIR="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
+          echo "sdk.dir=$SDK_DIR" > local.properties
+          SDKM="$(find "$SDK_DIR/cmdline-tools" -name sdkmanager -type f 2>/dev/null | head -n 1)"
+          if [ -n "$SDKM" ]; then
+            yes | "$SDKM" --licenses > /dev/null 2>&1 || true
+          fi
           chmod +x gradlew
           ./gradlew assembleDebug --no-daemon
 
