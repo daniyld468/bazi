@@ -1,0 +1,6 @@
+{
+  "name": "بازی‌خانه — پیشنهاد بازی‌های آفلاین",
+  "description": "مجموعه پیشنهادهای بازی‌های آفلاین و موبایل‌محور با تصاویر مفهومی اختصاصی",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
