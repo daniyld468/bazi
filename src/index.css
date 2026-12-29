@@ -7,14 +7,19 @@
   #root {
     width: 100%;
     height: 100%;
+    height: 100dvh;
     margin: 0;
     padding: 0;
     overflow: hidden;
+    overscroll-behavior: none;
+    touch-action: manipulation;
     font-family: 'Vazirmatn', system-ui, -apple-system, sans-serif;
     background-color: #0b0912;
     color: #f4f4f5;
     user-select: none;
     -webkit-user-select: none;
+    -webkit-touch-callout: none;
+    -webkit-tap-highlight-color: transparent;
     -webkit-font-smoothing: antialiased;
   }
 }

@@ -23,21 +23,33 @@ jobs:
           distribution: temurin
           java-version: 21
 
-      - name: Ensure Android SDK is ready
-        uses: android-actions/setup-android@v3
-
-      - name: Install web dependencies & build
+      - name: Install web dependencies and build
         run: |
           npm install --legacy-peer-deps
           npm run build
 
-      - name: Install Capacitor & create Android project
+      - name: Install Capacitor and create Android project
         run: |
+          if [ ! -f "capacitor.config.json" ]; then
+            printf '{"appId":"com.danial.solarstriker","appName":"Solar Striker","webDir":"dist","server":{"androidScheme":"https"}}\n' > capacitor.config.json
+          fi
           npm install --no-save --legacy-peer-deps @capacitor/core@7 @capacitor/cli@7 @capacitor/android@7
           if [ ! -d "android" ]; then
             npx cap add android
           fi
           npx cap sync android
+          python3 - <<'PY'
+          import pathlib, re
+          mf = pathlib.Path("android/app/src/main/AndroidManifest.xml")
+          if mf.exists():
+              txt = mf.read_text(encoding="utf-8")
+              if "screenOrientation" not in txt:
+                  txt = re.sub(r'(<activity\s[^>]*android:name="[^"]*MainActivity")', r'\1 android:screenOrientation="sensorLandscape"', txt, count=1)
+              txt = re.sub(r'android:usesCleartextTraffic="[^"]*"', 'android:usesCleartextTraffic="true"', txt)
+              if "usesCleartextTraffic" not in txt:
+                  txt = txt.replace("<application", '<application android:usesCleartextTraffic="true"', 1)
+              mf.write_text(txt, encoding="utf-8")
+          PY
 
       - name: Apply custom launcher icon
         continue-on-error: true
@@ -54,10 +66,15 @@ jobs:
             done
           fi
 
-      - name: Set Android SDK path & build Debug APK
+      - name: Build Debug APK
         working-directory: android
         run: |
-          echo "sdk.dir=${ANDROID_HOME:-$ANDROID_SDK_ROOT}" > local.properties
+          SDK_DIR="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
+          echo "sdk.dir=$SDK_DIR" > local.properties
+          SDKM="$(find "$SDK_DIR/cmdline-tools" -name sdkmanager -type f 2>/dev/null | head -n 1)"
+          if [ -n "$SDKM" ]; then
+            yes | "$SDKM" --licenses > /dev/null 2>&1 || true
+          fi
           chmod +x gradlew
           ./gradlew assembleDebug --no-daemon
 

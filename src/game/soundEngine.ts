@@ -522,25 +522,31 @@ export class SolarSoundEngine {
     lfo.stop(t + dur + 0.02);
   }
 
-  public playPowerUp(kind: 'fire' | 'ice' | 'mega' | 'multiball'): void {
+  public playPowerUp(
+    kind: 'fire' | 'ice' | 'mega' | 'multiball' | 'lightning' | 'wall' | 'slowmo' | 'curve',
+  ): void {
     if (!this.ctx || !this.sfxBus || !this.sfxEnabled) return;
     const t = this.ctx.currentTime;
-    if (kind === 'ice' && this.whiteNoise) {
-      // Crystalline ice shatter chime
+    if ((kind === 'ice' || kind === 'lightning' || kind === 'slowmo') && this.whiteNoise) {
       const src = this.ctx.createBufferSource();
       src.buffer = this.whiteNoise;
-      const hp = this.ctx.createBiquadFilter();
-      hp.type = 'highpass';
-      hp.frequency.value = 4200;
+      const filter = this.ctx.createBiquadFilter();
+      filter.type = kind === 'lightning' ? 'bandpass' : kind === 'slowmo' ? 'lowpass' : 'highpass';
+      filter.frequency.setValueAtTime(
+        kind === 'lightning' ? 2600 : kind === 'slowmo' ? 1800 : 4200,
+        t,
+      );
+      if (kind === 'lightning') filter.frequency.exponentialRampToValueAtTime(6200, t + 0.16);
+      if (kind === 'slowmo') filter.frequency.exponentialRampToValueAtTime(220, t + 0.45);
       const ng = this.ctx.createGain();
-      ng.gain.setValueAtTime(0.28, t);
-      ng.gain.exponentialRampToValueAtTime(0.001, t + 0.3);
-      src.connect(hp);
-      hp.connect(ng);
+      ng.gain.setValueAtTime(kind === 'lightning' ? 0.34 : 0.3, t);
+      ng.gain.exponentialRampToValueAtTime(0.001, t + (kind === 'slowmo' ? 0.48 : 0.28));
+      src.connect(filter);
+      filter.connect(ng);
       ng.connect(this.sfxBus);
       if (this.reverbSend) ng.connect(this.reverbSend);
       src.start(t);
-      src.stop(t + 0.32);
+      src.stop(t + 0.5);
     }
 
     const chord =
@@ -550,20 +556,156 @@ export class SolarSoundEngine {
           ? [659.25, 987.77, 1318.5]
           : kind === 'mega'
             ? [196, 293.66, 392]
-            : [523.25, 659.25, 783.99];
+            : kind === 'lightning'
+              ? [440, 659.25, 880, 1174.66]
+              : kind === 'wall'
+                ? [261.63, 392, 523.25]
+                : kind === 'slowmo'
+                  ? [293.66, 220, 146.83]
+                  : kind === 'curve'
+                    ? [587.33, 880, 1174.66]
+                    : [523.25, 659.25, 783.99];
     chord.forEach((f, i) => {
       const osc = this.ctx!.createOscillator();
       const g = this.ctx!.createGain();
       osc.type = 'triangle';
-      const st = t + i * 0.04;
+      const st = t + i * (kind === 'slowmo' ? 0.065 : 0.036);
       osc.frequency.setValueAtTime(f, st);
       g.gain.setValueAtTime(0.18, st);
-      g.gain.exponentialRampToValueAtTime(0.001, st + 0.32);
+      g.gain.exponentialRampToValueAtTime(0.001, st + (kind === 'slowmo' ? 0.42 : 0.3));
       osc.connect(g);
       g.connect(this.sfxBus!);
       if (this.reverbSend) g.connect(this.reverbSend);
       osc.start(st);
-      osc.stop(st + 0.34);
+      osc.stop(st + 0.44);
+    });
+  }
+
+  public playNearMiss(): void {
+    if (!this.ctx || !this.sfxBus || !this.sfxEnabled) return;
+    const t = this.ctx.currentTime;
+    // Metallic goalpost clang
+    for (const [f, d] of [[760, 0.24], [1520, 0.14]] as Array<[number, number]>) {
+      const osc = this.ctx.createOscillator();
+      const g = this.ctx.createGain();
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(f, t);
+      osc.frequency.exponentialRampToValueAtTime(f * 0.96, t + d);
+      g.gain.setValueAtTime(0.22, t);
+      g.gain.exponentialRampToValueAtTime(0.001, t + d);
+      osc.connect(g);
+      g.connect(this.sfxBus);
+      if (this.reverbSend) g.connect(this.reverbSend);
+      osc.start(t);
+      osc.stop(t + d + 0.02);
+    }
+    // Brief crowd gasp "Ooh!"
+    if (this.pinkNoise) {
+      const n = this.ctx.createBufferSource();
+      n.buffer = this.pinkNoise;
+      const bp = this.ctx.createBiquadFilter();
+      bp.type = 'bandpass';
+      bp.frequency.setValueAtTime(620, t + 0.04);
+      bp.frequency.exponentialRampToValueAtTime(420, t + 0.55);
+      bp.Q.value = 1.6;
+      const ng = this.ctx.createGain();
+      ng.gain.setValueAtTime(0.01, t + 0.04);
+      ng.gain.linearRampToValueAtTime(0.28, t + 0.16);
+      ng.gain.exponentialRampToValueAtTime(0.001, t + 0.62);
+      n.connect(bp);
+      bp.connect(ng);
+      ng.connect(this.sfxBus);
+      if (this.reverbSend) ng.connect(this.reverbSend);
+      n.start(t + 0.04);
+      n.stop(t + 0.65);
+    }
+  }
+
+  public playCupFanfare(): void {
+    if (!this.ctx || !this.sfxBus || !this.sfxEnabled) return;
+    const t = this.ctx.currentTime;
+    const notes = [293.66, 369.99, 440, 587.33]; // D major fanfare
+    notes.forEach((f, idx) => {
+      const st = t + idx * 0.13;
+      for (const det of [-5, 5]) {
+        const osc = this.ctx!.createOscillator();
+        const lp = this.ctx!.createBiquadFilter();
+        const g = this.ctx!.createGain();
+        osc.type = 'sawtooth';
+        osc.frequency.setValueAtTime(f, st);
+        osc.detune.value = det;
+        lp.type = 'lowpass';
+        lp.frequency.setValueAtTime(900, st);
+        lp.frequency.linearRampToValueAtTime(1850, st + 0.12);
+        lp.frequency.exponentialRampToValueAtTime(600, st + 0.85);
+        g.gain.setValueAtTime(0.001, st);
+        g.gain.linearRampToValueAtTime(0.11, st + 0.04);
+        g.gain.exponentialRampToValueAtTime(0.001, st + 0.9);
+        osc.connect(lp);
+        lp.connect(g);
+        g.connect(this.sfxBus!);
+        if (this.reverbSend) g.connect(this.reverbSend);
+        osc.start(st);
+        osc.stop(st + 0.95);
+      }
+    });
+  }
+
+  public playSuperShot(): void {
+    if (!this.ctx || !this.sfxBus || !this.sfxEnabled) return;
+    const t = this.ctx.currentTime;
+    // Deep stadium shockwave drop
+    const sub = this.ctx.createOscillator();
+    const sg = this.ctx.createGain();
+    sub.type = 'sine';
+    sub.frequency.setValueAtTime(160, t);
+    sub.frequency.exponentialRampToValueAtTime(34, t + 0.42);
+    sg.gain.setValueAtTime(0.85, t);
+    sg.gain.exponentialRampToValueAtTime(0.001, t + 0.48);
+    sub.connect(sg);
+    sg.connect(this.sfxBus);
+    if (this.reverbSend) sg.connect(this.reverbSend);
+    sub.start(t);
+    sub.stop(t + 0.5);
+
+    // Explosive air whoosh
+    if (this.pinkNoise) {
+      const n = this.ctx.createBufferSource();
+      n.buffer = this.pinkNoise;
+      const bp = this.ctx.createBiquadFilter();
+      bp.type = 'bandpass';
+      bp.frequency.setValueAtTime(2200, t);
+      bp.frequency.exponentialRampToValueAtTime(380, t + 0.36);
+      bp.Q.value = 0.9;
+      const ng = this.ctx.createGain();
+      ng.gain.setValueAtTime(0.5, t);
+      ng.gain.exponentialRampToValueAtTime(0.001, t + 0.38);
+      n.connect(bp);
+      bp.connect(ng);
+      ng.connect(this.sfxBus);
+      if (this.reverbSend) ng.connect(this.reverbSend);
+      n.start(t);
+      n.stop(t + 0.4);
+    }
+  }
+
+  public playShieldBlock(): void {
+    if (!this.ctx || !this.sfxBus || !this.sfxEnabled) return;
+    const t = this.ctx.currentTime;
+    const freqs = [310, 620, 930];
+    freqs.forEach((f, idx) => {
+      const osc = this.ctx!.createOscillator();
+      const g = this.ctx!.createGain();
+      osc.type = idx === 0 ? 'triangle' : 'sine';
+      osc.frequency.setValueAtTime(f, t);
+      osc.frequency.exponentialRampToValueAtTime(f * 0.72, t + 0.22);
+      g.gain.setValueAtTime(0.26 / (idx + 1), t);
+      g.gain.exponentialRampToValueAtTime(0.001, t + 0.26);
+      osc.connect(g);
+      g.connect(this.sfxBus!);
+      if (this.reverbSend) g.connect(this.reverbSend);
+      osc.start(t);
+      osc.stop(t + 0.28);
     });
   }
 

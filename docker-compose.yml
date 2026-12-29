@@ -1,0 +1,21 @@
+services:
+  solar-striker:
+    build: .
+    container_name: solar-striker-server
+    restart: unless-stopped
+    ports:
+      - "3000:3000"
+    environment:
+      - NODE_ENV=production
+      - PORT=3000
+      - DATA_DIR=/app/data
+      - SERVER_REGION=IR-VPS
+      - CORS_ORIGINS=${CORS_ORIGINS:-https://game.yourdomain.ir,https://localhost,capacitor://localhost}
+      - PUBLIC_SERVER_URL=${PUBLIC_SERVER_URL:-}
+    volumes:
+      - ./data:/app/data
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:3000/api/health"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
