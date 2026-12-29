@@ -366,10 +366,10 @@ export const LeaderboardModal: React.FC<LeaderboardModalProps> = ({
                 <label className="block text-xs font-black text-zinc-200">آدرس دامنه یا IP سرور VPS</label>
                 <button
                   type="button"
-                  onClick={() => setVpsInput('http://62.60.146.244:')}
+                  onClick={() => setVpsInput('http://62.60.146.244:37152')}
                   className="text-[10px] font-bold text-cyan-300 hover:text-cyan-200 cursor-pointer whitespace-nowrap"
                 >
-                  درج سریع IP سرور ایران (۶۲.۶۰.۱۴۶.۲۴۴)
+                  درج سریع سرور فعال ایران (پورت 37152)
                 </button>
               </div>
               <input
@@ -377,11 +377,11 @@ export const LeaderboardModal: React.FC<LeaderboardModalProps> = ({
                 type="text"
                 value={vpsInput}
                 onChange={(e) => setVpsInput(e.target.value)}
-                placeholder="http://62.60.146.244:47831  یا  https://game.yourdomain.ir"
+                placeholder="http://62.60.146.244:37152  یا  https://game.yourdomain.ir"
                 className="w-full min-h-[46px] px-3.5 rounded-xl bg-black/65 border border-white/20 text-sm text-white font-mono placeholder:text-zinc-500 focus:outline-none focus:border-cyan-400"
               />
               <p className="text-[10px] text-zinc-400">
-                بعد از اجرای دستور نصب روی VPS، پورت تصادفی چاپ‌شده را جلوی آدرس وارد کن و روی «تست اتصال» بزن.
+                سرور ایران شما روی <span dir="ltr" className="text-emerald-300 font-mono">http://62.60.146.244:37152</span> فعال و تست شده است.
               </p>
             </div>
 

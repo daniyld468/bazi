@@ -148,6 +148,15 @@ export interface ServerHealth {
 }
 
 const VPS_SERVER_KEY = 'solar_striker_vps_url';
+export const DEFAULT_IRAN_VPS_URL = 'http://62.60.146.244:37152';
+
+function isNativeAppContext(): boolean {
+  if (typeof window === 'undefined') return false;
+  const { protocol, hostname, port } = window.location;
+  if (protocol === 'capacitor:' || protocol === 'file:') return true;
+  if (hostname === 'localhost' && !port) return true;
+  return /;\s*wv\)/i.test(navigator.userAgent || '');
+}
 
 export function getSavedServerUrl(): string {
   try {
@@ -182,7 +191,8 @@ export function normalizeServerHttpBase(customAddress?: string): string {
   const explicit = (customAddress || '').trim();
   const raw = explicit || getSavedServerUrl();
   if (!raw) {
-    if (typeof window === 'undefined') return 'http://localhost:3000';
+    if (typeof window === 'undefined') return DEFAULT_IRAN_VPS_URL;
+    if (isNativeAppContext()) return DEFAULT_IRAN_VPS_URL;
     return window.location.origin;
   }
   if (/^https?:\/\//i.test(raw)) return raw.replace(/\/+$/, '');

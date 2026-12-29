@@ -31,25 +31,19 @@ PUBLIC_IP="$(curl -fsS --max-time 4 https://api.ipify.org 2>/dev/null || hostnam
 echo "==> Installing isolated API-only server in ${APP_DIR} on random port ${PORT}..."
 mkdir -p "${APP_DIR}/data"
 
-# Download ONLY server.ts and Dockerfile.api (does NOT clone heavy assets or disturb existing folders)
+# Download ONLY server.ts and Dockerfile.api directly (no git sparse-checkout cone-mode issues)
 if [ -f "./server.ts" ] && [ "${USE_LOCAL_SERVER:-0}" = "1" ]; then
   cp ./server.ts "${APP_DIR}/server.ts"
   [ -f "./Dockerfile.api" ] && cp ./Dockerfile.api "${APP_DIR}/Dockerfile.api"
 else
-  TMP_DIR="$(mktemp -d)"
-  trap 'rm -rf "${TMP_DIR}"' EXIT
-  CLONE_URL="${REPO_URL}"
+  RAW_BASE="${RAW_BASE:-https://raw.githubusercontent.com/daniyld468/bazi/main}"
+  AUTH_ARGS=()
   if [ -n "${GH_TOKEN:-}" ]; then
-    CLONE_URL="https://x-access-token:${GH_TOKEN}@github.com/daniyld468/bazi.git"
+    AUTH_ARGS=(-H "Authorization: Bearer ${GH_TOKEN}")
   fi
-  if ! git clone --depth 1 --filter=blob:none --sparse "${CLONE_URL}" "${TMP_DIR}/repo" >/dev/null 2>&1; then
-    echo "ERROR: Could not clone ${REPO_URL}."
-    echo "If the repo is private, re-run with GH_TOKEN=<token>, or use the standalone script downloaded from the game."
-    exit 1
-  fi
-  (cd "${TMP_DIR}/repo" && git sparse-checkout set server.ts Dockerfile.api >/dev/null)
-  cp "${TMP_DIR}/repo/server.ts" "${APP_DIR}/server.ts"
-  cp "${TMP_DIR}/repo/Dockerfile.api" "${APP_DIR}/Dockerfile.api"
+  echo "==> Downloading server.ts and Dockerfile.api..."
+  curl -fsSL "${AUTH_ARGS[@]}" "${RAW_BASE}/server.ts" -o "${APP_DIR}/server.ts"
+  curl -fsSL "${AUTH_ARGS[@]}" "${RAW_BASE}/Dockerfile.api" -o "${APP_DIR}/Dockerfile.api"
 fi
 
 # Install lightweight runtime inside /opt/solar-striker-api ONLY (uses Docker if available, else local Node)
@@ -78,7 +72,11 @@ else
   (
     cd "${APP_DIR}"
     if [ ! -f package.json ]; then npm init -y >/dev/null 2>&1; fi
-    npm install --no-audit --no-fund express@4.21.2 ws@8.18.0 tsx@4.21.0 >/dev/null
+    export NODE_OPTIONS="--dns-result-order=ipv4first"
+    if ! npm install --no-audit --no-fund express@4.21.2 ws@8.18.0 tsx@4.21.0 >/dev/null 2>&1; then
+      echo "==> Retrying npm install via Iran mirror..."
+      npm install --registry=https://mirror-npm.runflare.com --no-audit --no-fund express@4.21.2 ws@8.18.0 tsx@4.21.0 >/dev/null
+    fi
   )
   NODE_BIN="$(command -v npx)"
   cat > "/etc/systemd/system/${SERVICE_NAME}.service" <<EOF

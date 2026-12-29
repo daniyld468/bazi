@@ -31,11 +31,15 @@ jobs:
       - name: Install Capacitor and create Android project
         run: |
           if [ ! -f "capacitor.config.json" ]; then
-            printf '{"appId":"com.danial.solarstriker","appName":"Solar Striker","webDir":"dist","server":{"androidScheme":"https"}}\n' > capacitor.config.json
+            printf '{"appId":"com.danial.solarstriker","appName":"Solar Striker","webDir":"dist","server":{"androidScheme":"https","cleartext":true}}\n' > capacitor.config.json
           fi
           npm install --no-save --legacy-peer-deps @capacitor/core@7 @capacitor/cli@7 @capacitor/android@7
           if [ ! -d "android" ]; then
             npx cap add android
+          fi
+          MANIFEST="android/app/src/main/AndroidManifest.xml"
+          if [ -f "$MANIFEST" ] && ! grep -q "usesCleartextTraffic" "$MANIFEST"; then
+            sed -i 's/<application /<application android:usesCleartextTraffic="true" /' "$MANIFEST"
           fi
           npx cap sync android
 
