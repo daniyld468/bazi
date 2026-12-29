@@ -1096,6 +1096,100 @@ async function bootstrap() {
     });
   });
 
+  app.get('/api/vps-bundle', (_req, res) => {
+    try {
+      const serverTsPath = path.join(__dirname, 'server.ts');
+      const dockerfilePath = path.join(__dirname, 'Dockerfile.api');
+      if (!fs.existsSync(serverTsPath)) {
+        res.status(404).json({ ok: false, error: 'server.ts not found on this host.' });
+        return;
+      }
+      const serverB64 = fs.readFileSync(serverTsPath).toString('base64');
+      const dockerB64 = fs.existsSync(dockerfilePath)
+        ? fs.readFileSync(dockerfilePath).toString('base64')
+        : '';
+
+      const script = [
+        '#!/usr/bin/env bash',
+        'set -euo pipefail',
+        'APP_DIR="/opt/solar-striker-api"',
+        'SERVICE_NAME="solar-striker-api"',
+        'pick_free_port() {',
+        '  local p=""',
+        '  for _ in $(seq 1 60); do',
+        '    p=$((35000 + RANDOM % 20000))',
+        '    if ! ss -ltn 2>/dev/null | awk \'{print $4}\' | grep -qE "[:.]${p}$"; then',
+        '      echo "$p"; return 0',
+        '    fi',
+        '  done',
+        '  echo "47831"',
+        '}',
+        'PORT="${PORT:-$(pick_free_port)}"',
+        'PUBLIC_IP="$(curl -fsS --max-time 4 https://api.ipify.org 2>/dev/null || hostname -I | awk \'{print $1}\')"',
+        'echo "==> Installing standalone Solar Striker API in ${APP_DIR} on free port ${PORT}..."',
+        'mkdir -p "${APP_DIR}/data"',
+        `base64 -d <<'__SERVER_B64__' > "\${APP_DIR}/server.ts"\n${serverB64}\n__SERVER_B64__`,
+        ...(dockerB64
+          ? [`base64 -d <<'__DOCKER_B64__' > "\${APP_DIR}/Dockerfile.api"\n${dockerB64}\n__DOCKER_B64__`]
+          : []),
+        'if command -v docker >/dev/null 2>&1 && docker info >/dev/null 2>&1 && [ -f "${APP_DIR}/Dockerfile.api" ]; then',
+        '  echo "==> Docker detected: running isolated container ${SERVICE_NAME}..."',
+        '  docker rm -f "${SERVICE_NAME}" >/dev/null 2>&1 || true',
+        '  docker build -f "${APP_DIR}/Dockerfile.api" -t "${SERVICE_NAME}:latest" "${APP_DIR}"',
+        '  docker run -d --name "${SERVICE_NAME}" --restart unless-stopped -p "0.0.0.0:${PORT}:${PORT}" -e "NODE_ENV=production" -e "API_ONLY=1" -e "PORT=${PORT}" -e "DATA_DIR=/app/data" -e "SERVER_REGION=IR-VPS" -e "CORS_ORIGINS=*" -v "${APP_DIR}/data:/app/data" "${SERVICE_NAME}:latest" >/dev/null',
+        'else',
+        '  if ! command -v node >/dev/null 2>&1; then',
+        '    echo "ERROR: Neither Docker nor Node.js is installed."',
+        '    echo "Install Node 22 or Docker safely, then re-run this script."',
+        '    exit 1',
+        '  fi',
+        '  echo "==> Installing lightweight dependencies inside ${APP_DIR} only..."',
+        '  (cd "${APP_DIR}" && [ -f package.json ] || npm init -y >/dev/null 2>&1; npm install --no-audit --no-fund express@4.21.2 ws@8.18.0 tsx@4.21.0 >/dev/null)',
+        '  NODE_BIN="$(command -v npx)"',
+        '  cat > "/etc/systemd/system/${SERVICE_NAME}.service" <<EOF',
+        '[Unit]',
+        'Description=Solar Striker 3D API (Leaderboard & Multiplayer WS)',
+        'After=network.target',
+        '[Service]',
+        'Type=simple',
+        'WorkingDirectory=${APP_DIR}',
+        'Environment=NODE_ENV=production',
+        'Environment=API_ONLY=1',
+        'Environment=PORT=${PORT}',
+        'Environment=DATA_DIR=${APP_DIR}/data',
+        'Environment=SERVER_REGION=IR-VPS',
+        'Environment=CORS_ORIGINS=*',
+        'ExecStart=${NODE_BIN} tsx ${APP_DIR}/server.ts',
+        'Restart=always',
+        'RestartSec=4',
+        '[Install]',
+        'WantedBy=multi-user.target',
+        'EOF',
+        '  systemctl daemon-reload',
+        '  systemctl enable --now "${SERVICE_NAME}" >/dev/null',
+        'fi',
+        'if command -v ufw >/dev/null 2>&1 && ufw status | grep -q "Status: active"; then',
+        '  ufw allow "${PORT}/tcp" comment "Solar Striker API" >/dev/null',
+        'fi',
+        'echo "http://${PUBLIC_IP}:${PORT}" > "${APP_DIR}/server_url.txt"',
+        'sleep 2',
+        'curl -fsS "http://127.0.0.1:${PORT}/api/health" || true',
+        'echo ""',
+        'echo "=========================================================="',
+        'echo " READY! Paste this address inside the game:"',
+        'echo "   http://${PUBLIC_IP}:${PORT}"',
+        'echo "=========================================================="',
+        '',
+      ].join('\n');
+
+      res.setHeader('Content-Type', 'text/x-shellscript; charset=utf-8');
+      res.setHeader('Content-Disposition', 'attachment; filename="solar-striker-vps-setup.sh"');
+      res.send(script);
+    } catch {
+      res.status(500).json({ ok: false, error: 'Failed to generate VPS installer.' });
+    }
+  });
+
   app.get('/api/leaderboard', (req, res) => {
     const rawSort = String(req.query.sort || 'mmr');
     const sort: LeaderboardSort =

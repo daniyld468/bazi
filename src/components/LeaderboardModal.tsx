@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useState } from 'react';
 import {
   CheckCircle2,
   Crown,
+  Download,
   Globe,
   RefreshCw,
   Server,
@@ -442,6 +443,23 @@ export const LeaderboardModal: React.FC<LeaderboardModalProps> = ({
               >
                 سرور پیش‌فرض
               </button>
+            </div>
+
+            <div className="p-3 rounded-2xl border border-white/10 bg-black/45 flex flex-wrap items-center justify-between gap-2">
+              <div className="text-[11px] text-zinc-300 leading-relaxed min-w-0">
+                <p className="font-bold text-white">نصب مستقیم بدون نیاز به GitHub (مناسب مخزن خصوصی)</p>
+                <p className="text-[10px] text-zinc-400">
+                  فایل را دانلود و روی سرور آپلود کن، سپس بزن: <code dir="ltr" className="text-emerald-300">sudo bash solar-striker-vps-setup.sh</code>
+                </p>
+              </div>
+              <a
+                href="/api/vps-bundle"
+                download="solar-striker-vps-setup.sh"
+                className="inline-flex items-center gap-1.5 min-h-[38px] px-3.5 rounded-xl bg-emerald-500/20 hover:bg-emerald-500/32 border border-emerald-400/45 text-emerald-200 text-[11px] font-black whitespace-nowrap shrink-0"
+              >
+                <Download className="w-3.5 h-3.5" />
+                <span>دانلود اسکریپت کامل VPS</span>
+              </a>
             </div>
           </div>
         )}

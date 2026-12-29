@@ -31,13 +31,22 @@ PUBLIC_IP="$(curl -fsS --max-time 4 https://api.ipify.org 2>/dev/null || hostnam
 echo "==> Installing isolated API-only server in ${APP_DIR} on random port ${PORT}..."
 mkdir -p "${APP_DIR}/data"
 
-# Download ONLY server.ts (does NOT clone heavy assets or disturb existing folders)
+# Download ONLY server.ts and Dockerfile.api (does NOT clone heavy assets or disturb existing folders)
 if [ -f "./server.ts" ] && [ "${USE_LOCAL_SERVER:-0}" = "1" ]; then
   cp ./server.ts "${APP_DIR}/server.ts"
+  [ -f "./Dockerfile.api" ] && cp ./Dockerfile.api "${APP_DIR}/Dockerfile.api"
 else
   TMP_DIR="$(mktemp -d)"
   trap 'rm -rf "${TMP_DIR}"' EXIT
-  git clone --depth 1 --filter=blob:none --sparse "${REPO_URL}" "${TMP_DIR}/repo" >/dev/null
+  CLONE_URL="${REPO_URL}"
+  if [ -n "${GH_TOKEN:-}" ]; then
+    CLONE_URL="https://x-access-token:${GH_TOKEN}@github.com/daniyld468/bazi.git"
+  fi
+  if ! git clone --depth 1 --filter=blob:none --sparse "${CLONE_URL}" "${TMP_DIR}/repo" >/dev/null 2>&1; then
+    echo "ERROR: Could not clone ${REPO_URL}."
+    echo "If the repo is private, re-run with GH_TOKEN=<token>, or use the standalone script downloaded from the game."
+    exit 1
+  fi
   (cd "${TMP_DIR}/repo" && git sparse-checkout set server.ts Dockerfile.api >/dev/null)
   cp "${TMP_DIR}/repo/server.ts" "${APP_DIR}/server.ts"
   cp "${TMP_DIR}/repo/Dockerfile.api" "${APP_DIR}/Dockerfile.api"
