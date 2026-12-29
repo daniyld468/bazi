@@ -28,6 +28,9 @@ const VALID_BALLS = new Set(['solar', 'frost', 'void', 'obsidian']);
 const VALID_TRAILS = new Set(['solar', 'neon', 'frost', 'dragon']);
 const VALID_GOAL_FX = new Set(['volcano', 'thunder', 'aurora', 'goldnova']);
 const VALID_TICKET_CATEGORIES = new Set(['bug', 'account', 'coin', 'report', 'suggestion']);
+const BALL_PRICES: Record<string, number> = { solar: 0, frost: 180, void: 340, obsidian: 580 };
+const TRAIL_PRICES: Record<string, number> = { solar: 0, frost: 160, neon: 320, dragon: 520 };
+const GOAL_FX_PRICES: Record<string, number> = { volcano: 0, thunder: 200, aurora: 380, goldnova: 620 };
 
 interface LeaderboardEntry {
   playerId: string;
@@ -786,6 +789,60 @@ function pushEvent(room: Room, ev: Record<string, unknown>): void {
   if (room.pendingEvents.length > 20) room.pendingEvents.shift();
 }
 
+interface MatchCosmetics {
+  ball: string;
+  ballOwnerRole: Role;
+  ballOwnerName: string;
+  ballPrice: number;
+  trail: string;
+  trailOwnerName: string;
+  goalFx: string;
+  goalFxOwnerName: string;
+}
+
+function resolveMatchCosmetics(room: Room): MatchCosmetics {
+  const p1 = room.players.p1?.connected ? room.players.p1.profile : null;
+  const p2 = room.players.p2?.connected ? room.players.p2.profile : null;
+
+  const p1Ball = p1 && VALID_BALLS.has(p1.ball) ? p1.ball : 'solar';
+  const p2Ball = p2 && VALID_BALLS.has(p2.ball) ? p2.ball : 'solar';
+  const p1BallPrice = p1 ? (BALL_PRICES[p1Ball] ?? 0) : -1;
+  const p2BallPrice = p2 ? (BALL_PRICES[p2Ball] ?? 0) : -1;
+  const ballWinner: Role = p2BallPrice > p1BallPrice ? 'p2' : 'p1';
+  const ballProfile = ballWinner === 'p2' ? p2 : p1;
+  const ball = ballWinner === 'p2' ? p2Ball : p1Ball;
+  const ballPrice = ballWinner === 'p2' ? Math.max(0, p2BallPrice) : Math.max(0, p1BallPrice);
+
+  const p1Trail = p1 && VALID_TRAILS.has(p1.trail) ? p1.trail : 'solar';
+  const p2Trail = p2 && VALID_TRAILS.has(p2.trail) ? p2.trail : 'solar';
+  const p1TrailPrice = p1 ? (TRAIL_PRICES[p1Trail] ?? 0) : -1;
+  const p2TrailPrice = p2 ? (TRAIL_PRICES[p2Trail] ?? 0) : -1;
+  const trailWinner: Role =
+    p2TrailPrice > p1TrailPrice ? 'p2' : p1TrailPrice > p2TrailPrice ? 'p1' : ballWinner;
+  const trail = trailWinner === 'p2' ? p2Trail : p1Trail;
+  const trailProfile = trailWinner === 'p2' ? p2 : p1;
+
+  const p1Fx = p1 && VALID_GOAL_FX.has(p1.goalFx) ? p1.goalFx : 'volcano';
+  const p2Fx = p2 && VALID_GOAL_FX.has(p2.goalFx) ? p2.goalFx : 'volcano';
+  const p1FxPrice = p1 ? (GOAL_FX_PRICES[p1Fx] ?? 0) : -1;
+  const p2FxPrice = p2 ? (GOAL_FX_PRICES[p2Fx] ?? 0) : -1;
+  const fxWinner: Role =
+    p2FxPrice > p1FxPrice ? 'p2' : p1FxPrice > p2FxPrice ? 'p1' : ballWinner;
+  const goalFx = fxWinner === 'p2' ? p2Fx : p1Fx;
+  const fxProfile = fxWinner === 'p2' ? p2 : p1;
+
+  return {
+    ball,
+    ballOwnerRole: ballWinner,
+    ballOwnerName: ballProfile?.name || 'میزبان',
+    ballPrice,
+    trail,
+    trailOwnerName: trailProfile?.name || 'میزبان',
+    goalFx,
+    goalFxOwnerName: fxProfile?.name || 'میزبان',
+  };
+}
+
 function startRoomMatch(room: Room): void {
   room.p1Score = 0;
   room.p2Score = 0;
@@ -806,7 +863,17 @@ function startRoomMatch(room: Room): void {
   spawnBall(room, Math.random() > 0.5 ? 'p1' : 'p2');
   room.phase = 'countdown';
   room.countdownTimer = 3.0;
-  broadcastRoom(room, { type: 'room:start', arenaId: room.arenaId, targetScore: room.targetScore });
+  const matchCosmetics = resolveMatchCosmetics(room);
+  broadcastRoom(room, {
+    type: 'room:start',
+    arenaId: room.arenaId,
+    targetScore: room.targetScore,
+    matchCosmetics,
+    players: {
+      p1: room.players.p1?.connected ? room.players.p1.profile : null,
+      p2: room.players.p2?.connected ? room.players.p2.profile : null,
+    },
+  });
   if (room.isPublic) broadcastRoomsList();
 }
 
@@ -823,6 +890,7 @@ function serializeLobby(room: Room): Record<string, unknown> {
       p1: room.players.p1?.connected ? room.players.p1.profile : null,
       p2: room.players.p2?.connected ? room.players.p2.profile : null,
     },
+    matchCosmetics: resolveMatchCosmetics(room),
     rematch: {
       p1: !!room.players.p1?.rematchReady,
       p2: !!room.players.p2?.rematchReady,
@@ -2305,9 +2373,11 @@ async function bootstrap() {
         };
         const safeName = sanitizePlayerName(rawProfile.name);
         const profile: PlayerProfile = {
-          ...rawProfile,
           name: safeName,
           skin: VALID_SKINS.has(String(rawProfile.skin)) ? String(rawProfile.skin) : 'striker',
+          ball: VALID_BALLS.has(String(rawProfile.ball)) ? String(rawProfile.ball) : 'solar',
+          trail: VALID_TRAILS.has(String(rawProfile.trail)) ? String(rawProfile.trail) : 'solar',
+          goalFx: VALID_GOAL_FX.has(String(rawProfile.goalFx)) ? String(rawProfile.goalFx) : 'volcano',
         };
         const roomName = sanitizeRoomName(msg.roomName, safeName);
         const room = createRoom(arenaId, targetScore, isPublic, roomName);
@@ -2350,9 +2420,11 @@ async function bootstrap() {
           name: 'مهمان', skin: 'striker', ball: 'solar', trail: 'solar', goalFx: 'volcano',
         };
         const profile: PlayerProfile = {
-          ...rawProfile,
           name: sanitizePlayerName(rawProfile.name),
           skin: VALID_SKINS.has(String(rawProfile.skin)) ? String(rawProfile.skin) : 'striker',
+          ball: VALID_BALLS.has(String(rawProfile.ball)) ? String(rawProfile.ball) : 'solar',
+          trail: VALID_TRAILS.has(String(rawProfile.trail)) ? String(rawProfile.trail) : 'solar',
+          goalFx: VALID_GOAL_FX.has(String(rawProfile.goalFx)) ? String(rawProfile.goalFx) : 'volcano',
         };
         room.players.p2 = { ws, role: 'p2', profile, connected: true, rematchReady: false };
         socketMeta.set(ws, { roomCode: room.code, role: 'p2' });

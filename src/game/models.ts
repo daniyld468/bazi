@@ -51,6 +51,7 @@ export interface BallVisual {
   coreMat: THREE.MeshStandardMaterial;
   shellMat: THREE.MeshPhysicalMaterial;
   auraMat: THREE.MeshBasicMaterial;
+  glowFloorMat: THREE.MeshBasicMaterial;
   ringA: THREE.Mesh;
   ringB: THREE.Mesh;
   light: THREE.PointLight;
@@ -1548,18 +1549,36 @@ export function buildSolarBall(
   shadow.position.y = 0.028;
   root.add(shadow);
 
+  // Zero-cost radial colored light pool under the ball (visible on every phone!)
+  const rarityGlowScale =
+    skin.rarity === 'legendary' ? 5.6 : skin.rarity === 'epic' ? 5.0 : skin.rarity === 'rare' ? 4.5 : 4.0;
+  const glowFloorMat = new THREE.MeshBasicMaterial({
+    map: shadowTex,
+    color: skin.emissiveHex,
+    transparent: true,
+    opacity: skin.rarity === 'legendary' ? 0.68 : skin.rarity === 'epic' ? 0.58 : 0.48,
+    blending: THREE.AdditiveBlending,
+    depthWrite: false,
+  });
+  const glowFloor = new THREE.Mesh(
+    new THREE.PlaneGeometry(ARENA.BALL_RADIUS * rarityGlowScale, ARENA.BALL_RADIUS * rarityGlowScale).rotateX(-Math.PI / 2),
+    glowFloorMat,
+  );
+  glowFloor.position.y = 0.032;
+  root.add(glowFloor);
+
   const tracker = new THREE.Mesh(
-    new THREE.RingGeometry(ARENA.BALL_RADIUS * 0.94, ARENA.BALL_RADIUS * 1.22, 32).rotateX(-Math.PI / 2),
+    new THREE.RingGeometry(ARENA.BALL_RADIUS * 0.94, ARENA.BALL_RADIUS * 1.24, 32).rotateX(-Math.PI / 2),
     new THREE.MeshBasicMaterial({
       color: skin.ringHex,
       side: THREE.DoubleSide,
       transparent: true,
-      opacity: 0.82,
+      opacity: 0.88,
       depthWrite: false,
       blending: THREE.AdditiveBlending,
     }),
   );
-  tracker.position.y = 0.036;
+  tracker.position.y = 0.038;
   root.add(tracker);
 
   const pbr = getSharedPbrMaps(maxAnisotropy);
@@ -1645,7 +1664,7 @@ export function buildSolarBall(
   light.position.y = ARENA.BALL_RADIUS + 0.48;
   root.add(light);
 
-  return { root, core, coreMat, shellMat: shellMat as THREE.MeshPhysicalMaterial, auraMat, ringA, ringB, light, shadow, tracker };
+  return { root, core, coreMat, shellMat: shellMat as THREE.MeshPhysicalMaterial, auraMat, glowFloorMat, ringA, ringB, light, shadow, tracker };
 }
 
 export function buildShieldWall(zPos: number): THREE.Group {

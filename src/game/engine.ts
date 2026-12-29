@@ -54,6 +54,7 @@ import {
   AccountUser,
   ArenaNetClient,
   LeaderboardSubmitPayload,
+  MatchCosmetics,
   NetRole,
   NetStatePacket,
   submitLeaderboardScore,
@@ -224,6 +225,9 @@ export class SolarStrikerEngine {
   private onlineRole: NetRole | null = null;
   private onlineOpponentName = '';
   private onlineOpponentSkin: StrikerSkinId = 'striker';
+  private onlineMatchBall: BallSkinId | null = null;
+  private onlineMatchTrail: TrailId | null = null;
+  private onlineMatchGoalFx: GoalFxId | null = null;
   private onlinePingMs = 0;
   private onlineEmote: { id: number; role: NetRole; text: string } | null = null;
   private onlineEmoteTimer = 0;
@@ -233,6 +237,13 @@ export class SolarStrikerEngine {
   private onlineTargetZ = ARENA.HALF_L - 2.6;
   private pendingNetDash = false;
   private pendingNetSuper = false;
+
+  // Live 3D Shop Try-On Preview overrides (allows previewing locked items in 3D!)
+  private previewArena: ArenaId | null = null;
+  private previewSkin: StrikerSkinId | null = null;
+  private previewBall: BallSkinId | null = null;
+  private previewTrail: TrailId | null = null;
+  private previewGoalFx: GoalFxId | null = null;
 
   // Interactive 3D Shop turntable drag
   private shopOrbitOffset = 0;
@@ -532,16 +543,54 @@ export class SolarStrikerEngine {
     this.rebuildStrikers();
   }
 
+  private getActiveArenaId(): ArenaId {
+    return this.previewArena ?? this.stats.equippedArena;
+  }
+
+  private getActiveSkinId(): StrikerSkinId {
+    return this.previewSkin ?? this.stats.equippedSkin;
+  }
+
+  private getActiveBallId(): BallSkinId {
+    if (this.mode === 'online' && this.onlineMatchBall) return this.onlineMatchBall;
+    return this.previewBall ?? this.stats.equippedBall;
+  }
+
+  private getActiveTrailId(): TrailId {
+    if (this.mode === 'online' && this.onlineMatchTrail) return this.onlineMatchTrail;
+    return this.previewTrail ?? this.stats.equippedTrail;
+  }
+
+  private getActiveGoalFxId(): GoalFxId {
+    if (this.mode === 'online' && this.onlineMatchGoalFx) return this.onlineMatchGoalFx;
+    return this.previewGoalFx ?? this.stats.equippedGoalFx;
+  }
+
   private rebuildStrikers(): void {
-    const arena = SHOP_ARENAS.find((a) => a.id === this.stats.equippedArena) ?? SHOP_ARENAS[0];
+    const arenaId = this.getActiveArenaId();
+    const arena = SHOP_ARENAS.find((a) => a.id === arenaId) ?? SHOP_ARENAS[0];
     const p1Pos = this.p1.pos.clone();
     const p2Pos = this.p2.pos.clone();
     this.scene.remove(this.p1.visual.root);
     this.scene.remove(this.p2.visual.root);
 
+    // Fix: in online mode BOTH host (p1) and guest (p2) see their own exact skin AND opponent's exact skin!
+    const p1Skin: StrikerSkinId =
+      this.mode === 'online'
+        ? this.onlineRole === 'p1'
+          ? this.stats.equippedSkin
+          : this.onlineOpponentSkin
+        : this.getActiveSkinId();
+    const p2Skin: StrikerSkinId =
+      this.mode === 'online'
+        ? this.onlineRole === 'p2'
+          ? this.stats.equippedSkin
+          : this.onlineOpponentSkin
+        : 'striker';
+
     this.p1.visual = buildStriker(
       'p1',
-      this.stats.equippedSkin,
+      p1Skin,
       arena.p1Accent,
       this.shadowTex,
       this.useLowPerfVisuals,
@@ -552,7 +601,7 @@ export class SolarStrikerEngine {
 
     this.p2.visual = buildStriker(
       'p2',
-      this.mode === 'online' ? this.onlineOpponentSkin : 'striker',
+      p2Skin,
       arena.p2Accent,
       this.shadowTex,
       this.useLowPerfVisuals,
@@ -563,10 +612,11 @@ export class SolarStrikerEngine {
   }
 
   private rebuildBallsVisuals(): void {
-    const skin = SHOP_BALLS.find((bs) => bs.id === this.stats.equippedBall) ?? SHOP_BALLS[0];
+    const activeBallId = this.getActiveBallId();
+    const skin = SHOP_BALLS.find((bs) => bs.id === activeBallId) ?? SHOP_BALLS[0];
     for (const b of this.balls) {
       this.scene.remove(b.visual.root);
-      b.visual = buildSolarBall(this.stats.equippedBall, this.maxAnisotropy, this.shadowTex, this.useLowPerfVisuals);
+      b.visual = buildSolarBall(activeBallId, this.maxAnisotropy, this.shadowTex, this.useLowPerfVisuals);
       b.visual.root.position.set(b.pos.x, 0, b.pos.z);
       b.trailMat.color.setHex(skin.emissiveHex);
       this.scene.add(b.visual.root);
@@ -574,8 +624,9 @@ export class SolarStrikerEngine {
   }
 
   private spawnBall(x: number, z: number, vx: number, vz: number, fire: boolean): BallEntity {
-    const skin = SHOP_BALLS.find((bs) => bs.id === this.stats.equippedBall) ?? SHOP_BALLS[0];
-    const visual = buildSolarBall(this.stats.equippedBall, this.maxAnisotropy, this.shadowTex, this.useLowPerfVisuals);
+    const activeBallId = this.getActiveBallId();
+    const skin = SHOP_BALLS.find((bs) => bs.id === activeBallId) ?? SHOP_BALLS[0];
+    const visual = buildSolarBall(activeBallId, this.maxAnisotropy, this.shadowTex, this.useLowPerfVisuals);
     visual.root.position.set(x, 0, z);
     this.scene.add(visual.root);
 
@@ -707,10 +758,11 @@ export class SolarStrikerEngine {
 
   // ---- Shop Actions ----
 
-  public buyOrEquipArena(id: ArenaId): boolean {
+  public buyOrEquipArena(id: ArenaId, overridePrice?: number): boolean {
     this.sound.unlock();
     const item = SHOP_ARENAS.find((a) => a.id === id);
     if (!item) return false;
+    this.previewArena = null;
     if (this.stats.unlockedArenas.includes(id)) {
       this.sound.playClick();
       this.stats.equippedArena = id;
@@ -719,8 +771,9 @@ export class SolarStrikerEngine {
       this.emitSnapshot(true);
       return true;
     }
-    if (this.stats.coins < item.price) return false;
-    this.stats.coins -= item.price;
+    const price = overridePrice ?? item.price;
+    if (this.stats.coins < price) return false;
+    this.stats.coins -= price;
     this.stats.unlockedArenas.push(id);
     this.stats.equippedArena = id;
     persistSavedStats(this.stats);
@@ -730,10 +783,11 @@ export class SolarStrikerEngine {
     return true;
   }
 
-  public buyOrEquipSkin(id: StrikerSkinId): boolean {
+  public buyOrEquipSkin(id: StrikerSkinId, overridePrice?: number): boolean {
     this.sound.unlock();
     const item = SHOP_SKINS.find((s) => s.id === id);
     if (!item) return false;
+    this.previewSkin = null;
     if (this.stats.unlockedSkins.includes(id)) {
       this.sound.playClick();
       this.stats.equippedSkin = id;
@@ -742,8 +796,9 @@ export class SolarStrikerEngine {
       this.emitSnapshot(true);
       return true;
     }
-    if (this.stats.coins < item.price) return false;
-    this.stats.coins -= item.price;
+    const price = overridePrice ?? item.price;
+    if (this.stats.coins < price) return false;
+    this.stats.coins -= price;
     this.stats.unlockedSkins.push(id);
     this.stats.equippedSkin = id;
     persistSavedStats(this.stats);
@@ -753,10 +808,11 @@ export class SolarStrikerEngine {
     return true;
   }
 
-  public buyOrEquipBall(id: BallSkinId): boolean {
+  public buyOrEquipBall(id: BallSkinId, overridePrice?: number): boolean {
     this.sound.unlock();
     const item = SHOP_BALLS.find((b) => b.id === id);
     if (!item) return false;
+    this.previewBall = null;
     if (this.stats.unlockedBalls.includes(id)) {
       this.sound.playClick();
       this.stats.equippedBall = id;
@@ -765,8 +821,9 @@ export class SolarStrikerEngine {
       this.emitSnapshot(true);
       return true;
     }
-    if (this.stats.coins < item.price) return false;
-    this.stats.coins -= item.price;
+    const price = overridePrice ?? item.price;
+    if (this.stats.coins < price) return false;
+    this.stats.coins -= price;
     this.stats.unlockedBalls.push(id);
     this.stats.equippedBall = id;
     persistSavedStats(this.stats);
@@ -792,10 +849,11 @@ export class SolarStrikerEngine {
     return true;
   }
 
-  public buyOrEquipTrail(id: TrailId): boolean {
+  public buyOrEquipTrail(id: TrailId, overridePrice?: number): boolean {
     this.sound.unlock();
     const item = SHOP_TRAILS.find((t) => t.id === id);
     if (!item) return false;
+    this.previewTrail = null;
     if (this.stats.unlockedTrails.includes(id)) {
       this.sound.playClick();
       this.stats.equippedTrail = id;
@@ -803,8 +861,9 @@ export class SolarStrikerEngine {
       this.emitSnapshot(true);
       return true;
     }
-    if (this.stats.coins < item.price) return false;
-    this.stats.coins -= item.price;
+    const price = overridePrice ?? item.price;
+    if (this.stats.coins < price) return false;
+    this.stats.coins -= price;
     this.stats.unlockedTrails.push(id);
     this.stats.equippedTrail = id;
     persistSavedStats(this.stats);
@@ -813,10 +872,11 @@ export class SolarStrikerEngine {
     return true;
   }
 
-  public buyOrEquipGoalFx(id: GoalFxId): boolean {
+  public buyOrEquipGoalFx(id: GoalFxId, overridePrice?: number): boolean {
     this.sound.unlock();
     const item = SHOP_GOAL_FX.find((g) => g.id === id);
     if (!item) return false;
+    this.previewGoalFx = null;
     if (this.stats.unlockedGoalFx.includes(id)) {
       this.sound.playClick();
       this.stats.equippedGoalFx = id;
@@ -824,8 +884,9 @@ export class SolarStrikerEngine {
       this.emitSnapshot(true);
       return true;
     }
-    if (this.stats.coins < item.price) return false;
-    this.stats.coins -= item.price;
+    const price = overridePrice ?? item.price;
+    if (this.stats.coins < price) return false;
+    this.stats.coins -= price;
     this.stats.unlockedGoalFx.push(id);
     this.stats.equippedGoalFx = id;
     persistSavedStats(this.stats);
@@ -928,16 +989,75 @@ export class SolarStrikerEngine {
     this.shopOrbitOffset += deltaRad;
   }
 
-  public previewShowroomFx(): void {
+  public setShopPreview(preview: {
+    arena?: ArenaId | null;
+    skin?: StrikerSkinId | null;
+    ball?: BallSkinId | null;
+    trail?: TrailId | null;
+    goalFx?: GoalFxId | null;
+  }): void {
+    let arenaChanged = false;
+    let skinChanged = false;
+    let ballChanged = false;
+    if (preview.arena !== undefined && preview.arena !== this.previewArena) {
+      this.previewArena = preview.arena;
+      arenaChanged = true;
+    }
+    if (preview.skin !== undefined && preview.skin !== this.previewSkin) {
+      this.previewSkin = preview.skin;
+      skinChanged = true;
+    }
+    if (preview.ball !== undefined && preview.ball !== this.previewBall) {
+      this.previewBall = preview.ball;
+      ballChanged = true;
+    }
+    if (preview.trail !== undefined) {
+      this.previewTrail = preview.trail;
+    }
+    if (preview.goalFx !== undefined) {
+      this.previewGoalFx = preview.goalFx;
+    }
+    if (arenaChanged) {
+      this.rebuildArenaVisuals(this.getActiveArenaId());
+    } else if (skinChanged) {
+      this.rebuildStrikers();
+    }
+    if (ballChanged) {
+      this.rebuildBallsVisuals();
+    }
+  }
+
+  public clearShopPreview(): void {
+    const hadArena = this.previewArena !== null;
+    const hadSkin = this.previewSkin !== null;
+    const hadBall = this.previewBall !== null;
+    this.previewArena = null;
+    this.previewSkin = null;
+    this.previewBall = null;
+    this.previewTrail = null;
+    this.previewGoalFx = null;
+    if (hadArena) {
+      this.rebuildArenaVisuals(this.stats.equippedArena);
+    } else if (hadSkin) {
+      this.rebuildStrikers();
+    }
+    if (hadBall) {
+      this.rebuildBallsVisuals();
+    }
+  }
+
+  public previewShowroomFx(overrideGoalFx?: GoalFxId, overrideTrail?: TrailId): void {
     this.sound.unlock();
     const target = this.shopFocus === 'skin' ? this.p1.pos : this.balls[0]?.pos;
     const x = target ? target.x : 0;
     const z = target ? target.z : 0;
-    const trailSkin = SHOP_TRAILS.find((t) => t.id === this.stats.equippedTrail) ?? SHOP_TRAILS[0];
+    const trailId = overrideTrail ?? this.getActiveTrailId();
+    const goalFxId = overrideGoalFx ?? this.getActiveGoalFxId();
+    const trailSkin = SHOP_TRAILS.find((t) => t.id === trailId) ?? SHOP_TRAILS[0];
     this.sound.playSuperShot();
-    this.spawnGoalFireworks(x, z, this.stats.equippedGoalFx);
-    this.spawnShockwave(x, z, trailSkin.fireHex, 4.6, 0.48);
-    this.burstParticles(x, 0.9, z, trailSkin.normalHex, 24, 9.5, 4.2);
+    this.spawnGoalFireworks(x, z, goalFxId);
+    this.spawnShockwave(x, z, trailSkin.fireHex, 5.2, 0.52);
+    this.burstParticles(x, 0.9, z, trailSkin.normalHex, 28, 10.5, 4.6);
   }
 
   public openLootCrate(paid: boolean): {
@@ -1095,7 +1215,7 @@ export class SolarStrikerEngine {
   }
 
   private spawnGoalFireworks(x: number, z: number, fxId?: GoalFxId): void {
-    const id = fxId ?? this.stats.equippedGoalFx;
+    const id = fxId ?? this.getActiveGoalFxId();
     const fx = SHOP_GOAL_FX.find((g) => g.id === id) ?? SHOP_GOAL_FX[0];
     this.spawnShockwave(x, z, fx.colors[0], 7.8, 0.7);
     this.spawnShockwave(x, z, fx.colors[1], 5.4, 0.52);
@@ -1181,8 +1301,10 @@ export class SolarStrikerEngine {
     opponentSkin: string,
     arenaId: string,
     targetScore: number,
+    matchCosmetics?: MatchCosmetics,
   ): void {
     this.sound.unlock();
+    this.clearShopPreview();
     this.netClient = client;
     this.onlineRole = role;
     this.onlineOpponentName = opponentName || 'حریف آنلاین';
@@ -1190,6 +1312,22 @@ export class SolarStrikerEngine {
     this.onlineOpponentSkin = validSkins.includes(opponentSkin as StrikerSkinId)
       ? (opponentSkin as StrikerSkinId)
       : 'striker';
+    const validBalls: BallSkinId[] = ['solar', 'frost', 'void', 'obsidian'];
+    const validTrails: TrailId[] = ['solar', 'frost', 'neon', 'dragon'];
+    const validGoalFx: GoalFxId[] = ['volcano', 'thunder', 'aurora', 'goldnova'];
+    this.onlineMatchBall =
+      matchCosmetics && validBalls.includes(matchCosmetics.ball as BallSkinId)
+        ? (matchCosmetics.ball as BallSkinId)
+        : this.stats.equippedBall;
+    this.onlineMatchTrail =
+      matchCosmetics && validTrails.includes(matchCosmetics.trail as TrailId)
+        ? (matchCosmetics.trail as TrailId)
+        : this.stats.equippedTrail;
+    this.onlineMatchGoalFx =
+      matchCosmetics && validGoalFx.includes(matchCosmetics.goalFx as GoalFxId)
+        ? (matchCosmetics.goalFx as GoalFxId)
+        : this.stats.equippedGoalFx;
+
     this.mode = 'online';
     this.shopFocus = 'none';
     this.targetScore = targetScore;
@@ -1237,9 +1375,14 @@ export class SolarStrikerEngine {
     this.netClient = null;
     this.onlineRole = null;
     this.onlineOpponentName = '';
+    this.onlineMatchBall = null;
+    this.onlineMatchTrail = null;
+    this.onlineMatchGoalFx = null;
     this.onlinePingMs = 0;
     this.onlineEmote = null;
     if (this.mode === 'online') this.mode = '1p';
+    this.rebuildArenaVisuals(this.stats.equippedArena);
+    this.rebuildBallsVisuals();
     this.returnToMenu();
   }
 
@@ -2961,8 +3104,10 @@ export class SolarStrikerEngine {
     const emitTrail = this.trailTimer > (this.isSoftwareGl ? 0.09 : this.isMobile || this.perfTierDown ? 0.05 : 0.022);
     if (emitTrail) this.trailTimer = 0;
 
-    const ballSkin = SHOP_BALLS.find((bs) => bs.id === this.stats.equippedBall) ?? SHOP_BALLS[0];
-    const trailSkin = SHOP_TRAILS.find((tr) => tr.id === this.stats.equippedTrail) ?? SHOP_TRAILS[0];
+    const activeBallId = this.getActiveBallId();
+    const activeTrailId = this.getActiveTrailId();
+    const ballSkin = SHOP_BALLS.find((bs) => bs.id === activeBallId) ?? SHOP_BALLS[0];
+    const trailSkin = SHOP_TRAILS.find((tr) => tr.id === activeTrailId) ?? SHOP_TRAILS[0];
     for (const b of this.balls) {
       b.visual.root.position.set(b.pos.x, 0, b.pos.z);
       const spd = Math.hypot(b.vel.x, b.vel.z);
@@ -2973,12 +3118,17 @@ export class SolarStrikerEngine {
       const iceActive = this.p1.frozenTimer > 0 || this.p2.frozenTimer > 0;
       const activeColorHex = b.fire ? ballSkin.fireHex : iceActive ? 0x67e8f9 : ballSkin.emissiveHex;
       b.visual.coreMat.emissive.setHex(activeColorHex);
-      b.visual.coreMat.emissiveIntensity = b.fire ? 2.9 : 1.9;
+      b.visual.coreMat.emissiveIntensity = b.fire ? 2.9 : 2.05;
       b.visual.auraMat.color.setHex(activeColorHex);
-      b.visual.auraMat.opacity = b.fire ? 0.34 + Math.sin(this.elapsed * 18) * 0.08 : 0.2;
+      b.visual.auraMat.opacity = b.fire ? 0.38 + Math.sin(this.elapsed * 18) * 0.08 : 0.26 + Math.sin(this.elapsed * 5) * 0.04;
+      b.visual.glowFloorMat.color.setHex(activeColorHex);
+      b.visual.glowFloorMat.opacity = b.fire
+        ? 0.78 + Math.sin(this.elapsed * 16) * 0.1
+        : (ballSkin.rarity === 'legendary' ? 0.68 : ballSkin.rarity === 'epic' ? 0.58 : 0.48) +
+          Math.sin(this.elapsed * 4) * 0.05;
       if (!this.useLowPerfVisuals) {
         b.visual.light.color.setHex(b.fire ? ballSkin.fireHex : ballSkin.emissiveHex);
-        b.visual.light.intensity = b.fire ? 12.0 : 8.0;
+        b.visual.light.intensity = b.fire ? 12.5 : 9.0;
       }
 
       b.visual.ringA.rotation.y += dt * (b.fire ? 11 : 4.5);

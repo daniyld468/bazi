@@ -23,7 +23,19 @@ import {
   NetworkInfo,
   OpenRoomInfo,
 } from '../game/netClient';
-import { ArenaId, GameSnapshot, IS_ADMIN_BUILD, SHOP_ARENAS } from '../game/types';
+import {
+  ArenaId,
+  GameSnapshot,
+  IS_ADMIN_BUILD,
+  SHOP_ARENAS,
+  SHOP_BALLS,
+  SHOP_GOAL_FX,
+  SHOP_SKINS,
+  SHOP_TRAILS,
+  StrikerSkinId,
+} from '../game/types';
+import { HERO_ART } from '../game/shopArt';
+import { BallArt } from './ShopVisuals';
 
 interface MultiplayerModalProps {
   snap: GameSnapshot;
@@ -316,47 +328,89 @@ export const MultiplayerModal: React.FC<MultiplayerModalProps> = ({
                 </div>
               </div>
 
-              {/* Players */}
+              {/* Players with Real Equipped Robot Portraits */}
               <div className="grid grid-cols-2 gap-3">
                 {[
                   {
                     label: 'میزبان (بازیکن ۱)',
                     data: lobby.players.p1,
                     accent: 'border-cyan-400/50 text-cyan-300',
+                    ring: 'border-cyan-400/70',
                   },
                   {
                     label: 'مهمان (بازیکن ۲)',
                     data: lobby.players.p2,
                     accent: 'border-amber-400/50 text-amber-300',
+                    ring: 'border-amber-400/70',
                   },
-                ].map((slot) => (
-                  <div
-                    key={slot.label}
-                    className={`p-3 rounded-2xl border bg-white/5 text-center ${
-                      slot.data ? slot.accent : 'border-dashed border-white/15 text-zinc-500'
-                    }`}
-                  >
-                    <div className="text-[10px] font-bold">{slot.label}</div>
-                    {slot.data ? (
-                      <>
-                        <div className="mt-1 text-sm font-black text-white truncate">
-                          {slot.data.name}
+                ].map((slot) => {
+                  const skinId = (slot.data?.skin && slot.data.skin in HERO_ART ? slot.data.skin : 'striker') as StrikerSkinId;
+                  const skinMeta = SHOP_SKINS.find((s) => s.id === skinId) ?? SHOP_SKINS[0];
+                  return (
+                    <div
+                      key={slot.label}
+                      className={`p-3 rounded-2xl border bg-white/5 flex items-center gap-2.5 ${
+                        slot.data ? slot.accent : 'border-dashed border-white/15 text-zinc-500 justify-center'
+                      }`}
+                    >
+                      {slot.data ? (
+                        <>
+                          <div className={`w-14 h-14 rounded-xl overflow-hidden border-2 ${slot.ring} bg-black/60 shrink-0`}>
+                            <img
+                              src={HERO_ART[skinId]}
+                              alt={skinMeta.name}
+                              referrerPolicy="no-referrer"
+                              className="w-full h-full object-cover object-top"
+                            />
+                          </div>
+                          <div className="min-w-0 text-right">
+                            <div className="text-[10px] font-bold">{slot.label}</div>
+                            <div className="text-sm font-black text-white truncate mt-0.5">
+                              {slot.data.name}
+                            </div>
+                            <div className="text-[10px] text-zinc-300 truncate">{skinMeta.name}</div>
+                          </div>
+                        </>
+                      ) : (
+                        <div className="py-2 flex items-center justify-center gap-1.5 text-xs text-zinc-400">
+                          <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                          <span>
+                            {lobbyIsPublic ? 'در انتظار بازیکن آنلاین…' : 'منتظر ورود با کد…'}
+                          </span>
                         </div>
-                        <div className="text-[10px] text-emerald-300 mt-0.5 font-bold">
-                          آماده نبرد
-                        </div>
-                      </>
-                    ) : (
-                      <div className="mt-1.5 flex items-center justify-center gap-1.5 text-xs text-zinc-400">
-                        <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                        <span>
-                          {lobbyIsPublic ? 'در انتظار بازیکن آنلاین…' : 'منتظر ورود با کد…'}
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+
+              {/* Shared Winning Ball & Glow Light Banner */}
+              {lobby.matchCosmetics && (() => {
+                const winBall = SHOP_BALLS.find((b) => b.id === lobby.matchCosmetics?.ball) ?? SHOP_BALLS[0];
+                const winTrail = SHOP_TRAILS.find((t) => t.id === lobby.matchCosmetics?.trail) ?? SHOP_TRAILS[0];
+                const winFx = SHOP_GOAL_FX.find((g) => g.id === lobby.matchCosmetics?.goalFx) ?? SHOP_GOAL_FX[0];
+                return (
+                  <div className="p-2.5 rounded-2xl border border-amber-400/35 bg-amber-500/10 flex items-center gap-3">
+                    <div className="w-12 h-12 rounded-xl bg-black/65 border border-white/15 flex items-center justify-center shrink-0">
+                      <BallArt ballId={winBall.id} size={46} />
+                    </div>
+                    <div className="flex-1 min-w-0 text-right">
+                      <div className="text-[10px] font-black text-amber-300">
+                        توپ و نور مشترک مسابقه (گران‌تر انتخاب شد!)
+                      </div>
+                      <div className="text-xs font-black text-white truncate mt-0.5">
+                        {winBall.name}{' '}
+                        <span className="text-[10px] font-bold text-cyan-200">
+                          · انتخاب {lobby.matchCosmetics.ballOwnerName}
                         </span>
                       </div>
-                    )}
+                      <div className="text-[10px] text-zinc-300 truncate mt-0.5">
+                        دنباله: {winTrail.name} · افکت گل: {winFx.name}
+                      </div>
+                    </div>
                   </div>
-                ))}
-              </div>
+                );
+              })()}
 
               {/* Host LAN IPs reminder when on Hotspot */}
               {connTab === 'hotspot' && netInfo && netInfo.ips.length > 0 && (

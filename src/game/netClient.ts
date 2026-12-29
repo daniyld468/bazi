@@ -8,6 +8,17 @@ export interface NetProfile {
   goalFx: string;
 }
 
+export interface MatchCosmetics {
+  ball: string;
+  ballOwnerRole: NetRole;
+  ballOwnerName: string;
+  ballPrice: number;
+  trail: string;
+  trailOwnerName: string;
+  goalFx: string;
+  goalFxOwnerName: string;
+}
+
 export interface NetLobbyState {
   code: string;
   arenaId: string;
@@ -16,6 +27,7 @@ export interface NetLobbyState {
   roomName?: string;
   phase: 'lobby' | 'countdown' | 'playing' | 'goal' | 'gameover';
   players: { p1: NetProfile | null; p2: NetProfile | null };
+  matchCosmetics?: MatchCosmetics;
   rematch: { p1: boolean; p2: boolean };
 }
 
@@ -659,7 +671,12 @@ export interface NetClientCallbacks {
   }) => void;
   onLobby?: (lobby: NetLobbyState) => void;
   onRoomsList?: (info: { open: OpenRoomInfo[]; onlinePlayers: number }) => void;
-  onStart?: (info: { arenaId: string; targetScore: number }) => void;
+  onStart?: (info: {
+    arenaId: string;
+    targetScore: number;
+    matchCosmetics?: MatchCosmetics;
+    players?: { p1: NetProfile | null; p2: NetProfile | null };
+  }) => void;
   onState?: (packet: NetStatePacket) => void;
   onEmote?: (info: { role: NetRole; text: string }) => void;
   onPeerLeft?: (message: string) => void;
@@ -769,6 +786,8 @@ export class ArenaNetClient {
           this.callbacks.onStart?.({
             arenaId: String(msg.arenaId || 'desert'),
             targetScore: Number(msg.targetScore || 5),
+            matchCosmetics: msg.matchCosmetics as MatchCosmetics | undefined,
+            players: msg.players as { p1: NetProfile | null; p2: NetProfile | null } | undefined,
           });
         } else if (type === 'room:state') {
           this.callbacks.onState?.(msg as unknown as NetStatePacket);

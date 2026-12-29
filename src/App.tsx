@@ -53,11 +53,14 @@ import {
   AccountUser,
   ArenaNetClient,
   fetchAppStatus,
+  MatchCosmetics,
   NetLobbyState,
   NetRole,
   OpenRoomInfo,
   RemoteAppStatus,
 } from './game/netClient';
+import { HERO_ART, IRAN_CUP_ART } from './game/shopArt';
+import { BallArt } from './components/ShopVisuals';
 import {
   APP_VERSION_CODE,
   BATTLE_PASS_TIERS,
@@ -74,7 +77,9 @@ import {
   MISSIONS,
   POWERUP_META,
   SHOP_ARENAS,
+  SHOP_BALLS,
   SHOP_SKINS,
+  StrikerSkinId,
 } from './game/types';
 
 function safeExternalUrl(raw?: string): string | null {
@@ -88,7 +93,7 @@ function safeExternalUrl(raw?: string): string | null {
   }
 }
 
-const QUICK_EMOTES = ['آفرین!', 'چه شوتی!', 'ایول!', 'آماده‌ای؟'];
+const QUICK_EMOTES = ['آفرین!', 'چه شوتی!', 'ایول!', 'ماشاالله!', 'دمت گرم!', 'آماده‌ای؟'];
 
 const INITIAL_SNAP: GameSnapshot = {
   phase: 'menu',
@@ -210,6 +215,8 @@ export default function App() {
   const [netStatus, setNetStatus] = useState<string | null>(null);
   const [liveRooms, setLiveRooms] = useState<OpenRoomInfo[]>([]);
   const [liveOnlineCount, setLiveOnlineCount] = useState(0);
+  const [onlineCosmetics, setOnlineCosmetics] = useState<MatchCosmetics | null>(null);
+  const [onlineOppSkin, setOnlineOppSkin] = useState<StrikerSkinId>('striker');
   const netClientRef = useRef<ArenaNetClient | null>(null);
   const netLobbyRef = useRef<NetLobbyState | null>(null);
   const netRoleRef = useRef<NetRole | null>(null);
@@ -249,10 +256,17 @@ export default function App() {
         setLiveRooms(open);
         setLiveOnlineCount(onlinePlayers);
       },
-      onStart: ({ arenaId, targetScore }) => {
+      onStart: ({ arenaId, targetScore, matchCosmetics, players }) => {
         const lobby = netLobbyRef.current;
         const role = netRoleRef.current ?? net.role ?? 'p1';
-        const opp = role === 'p1' ? lobby?.players.p2 : lobby?.players.p1;
+        const opp =
+          role === 'p1'
+            ? (players?.p2 ?? lobby?.players.p2)
+            : (players?.p1 ?? lobby?.players.p1);
+        const oppSkinId = (opp?.skin && opp.skin in HERO_ART ? opp.skin : 'striker') as StrikerSkinId;
+        const resolvedCosmetics = matchCosmetics ?? lobby?.matchCosmetics ?? null;
+        setOnlineOppSkin(oppSkinId);
+        setOnlineCosmetics(resolvedCosmetics);
         setShowMulti(false);
         setShowShop(false);
         setShowMissions(false);
@@ -263,9 +277,10 @@ export default function App() {
           net,
           role,
           opp?.name || 'حریف آنلاین',
-          opp?.skin || 'striker',
+          oppSkinId,
           arenaId,
           targetScore,
+          resolvedCosmetics ?? undefined,
         );
       },
       onState: (pkt) => {
@@ -316,7 +331,10 @@ export default function App() {
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (e.code === 'Escape' && showShop) setShowShop(false);
+      if (e.code === 'Escape' && showShop) {
+        engineRef.current?.clearShopPreview();
+        setShowShop(false);
+      }
       if (e.code === 'Escape' && showMissions) setShowMissions(false);
       if (e.code === 'Escape' && showRewards) setShowRewards(false);
       if (e.code === 'Escape' && showLeaderboard) setShowLeaderboard(false);
@@ -334,6 +352,7 @@ export default function App() {
     netClientRef.current?.leaveRoom();
     setNetLobby(null);
     setNetRole(null);
+    setOnlineCosmetics(null);
     netLobbyRef.current = null;
     netRoleRef.current = null;
     setNetStatus(null);
@@ -734,27 +753,31 @@ export default function App() {
         </div>
       )}
 
-      {/* Pre-Match VS Face-Off + Countdown */}
+      {/* Pre-Match VS Face-Off + Countdown with Real Hero Portraits & Shared Winning Ball */}
       {snap.phase === 'countdown' && (
         <div className="pointer-events-none fixed inset-0 z-30 flex flex-col items-center justify-center gap-3 px-4">
           <div
-            className="animate-goal-pop flex items-center gap-4 sm:gap-7 px-5 py-3 rounded-2xl border border-white/20 shadow-2xl"
-            style={{ backgroundColor: 'rgba(8, 10, 20, 0.92)' }}
+            className="animate-goal-pop flex items-center gap-3.5 sm:gap-7 px-4 sm:px-6 py-3 rounded-2xl border border-white/20 shadow-2xl"
+            style={{ backgroundColor: 'rgba(8, 10, 20, 0.94)' }}
           >
             <div className="flex items-center gap-2.5 text-right">
-              <div
-                className="w-10 h-10 rounded-full border-2 border-cyan-300 shrink-0"
-                style={{ background: equippedSkin.swatch }}
-              />
+              <div className="w-12 h-12 rounded-xl overflow-hidden border-2 border-cyan-300 bg-black/70 shrink-0">
+                <img
+                  src={HERO_ART[equippedSkin.id]}
+                  alt={equippedSkin.name}
+                  referrerPolicy="no-referrer"
+                  className="w-full h-full object-cover object-top"
+                />
+              </div>
               <div>
                 <div className="text-xs sm:text-sm font-black text-white whitespace-nowrap">{snap.stats.playerName}</div>
                 <div className="text-[10px] font-bold" style={{ color: leagueInfo.tier.color }}>
-                  لیگ {leagueInfo.tier.name} · {snap.stats.mmr}
+                  {equippedSkin.name} · لیگ {leagueInfo.tier.name}
                 </div>
               </div>
             </div>
 
-            <div className="text-base sm:text-lg font-black text-amber-400">در برابر</div>
+            <div className="text-sm sm:text-lg font-black text-amber-400">در برابر</div>
 
             <div className="flex items-center gap-2.5 text-left">
               <div>
@@ -762,12 +785,39 @@ export default function App() {
                   {isOnline ? snap.onlineOpponentName || 'حریف آنلاین' : snap.mode === '2p' ? 'بازیکن ۲' : snap.difficulty === 'legend' ? 'ربات اسطوره' : snap.difficulty === 'pro' ? 'ربات حرفه‌ای' : 'ربات تازه‌کار'}
                 </div>
                 <div className="text-[10px] font-bold text-amber-300">
-                  {isOnline ? 'مسابقه رده‌بندی' : snap.mode === 'cup' ? CUP_ROUND_NAMES[snap.cupRound] : 'آماده نبرد'}
+                  {isOnline
+                    ? (SHOP_SKINS.find((s) => s.id === onlineOppSkin)?.name ?? 'رقیب')
+                    : snap.mode === 'cup'
+                      ? CUP_ROUND_NAMES[snap.cupRound]
+                      : 'آماده نبرد'}
                 </div>
               </div>
-              <div className="w-10 h-10 rounded-full border-2 border-amber-400 bg-gradient-to-br from-amber-500 to-rose-600 shrink-0" />
+              <div className="w-12 h-12 rounded-xl overflow-hidden border-2 border-amber-400 bg-black/70 shrink-0">
+                <img
+                  src={HERO_ART[isOnline ? onlineOppSkin : snap.difficulty === 'legend' ? 'titan' : snap.difficulty === 'pro' ? 'samurai' : 'valkyrie']}
+                  alt="ربات حریف"
+                  referrerPolicy="no-referrer"
+                  className="w-full h-full object-cover object-top"
+                />
+              </div>
             </div>
           </div>
+
+          {isOnline && onlineCosmetics && (() => {
+            const winBall = SHOP_BALLS.find((b) => b.id === onlineCosmetics.ball) ?? SHOP_BALLS[0];
+            return (
+              <div
+                className="flex items-center gap-2 px-3.5 py-1.5 rounded-xl border border-amber-400/45 shadow-xl"
+                style={{ backgroundColor: 'rgba(14, 16, 28, 0.94)' }}
+              >
+                <BallArt ballId={winBall.id} size={34} />
+                <div className="text-[11px] font-black text-white whitespace-nowrap">
+                  توپ مسابقه: <span className="text-amber-300">{winBall.name}</span>
+                  <span className="text-zinc-400 font-bold"> · از {onlineCosmetics.ballOwnerName}</span>
+                </div>
+              </div>
+            );
+          })()}
 
           <div key={snap.countdownValue} className="animate-goal-pop text-center">
             <div className="text-6xl sm:text-7xl font-black text-amber-400 tabular-nums" style={{ textShadow: '0 6px 24px rgba(0,0,0,0.85)' }}>
@@ -1181,7 +1231,7 @@ export default function App() {
         </div>
       )}
 
-      {/* Revamped Neon Esports Shop Modal with Drag-to-Spin 3D Showcase */}
+      {/* Revamped Shop Modal with 3D Hero Renders, Daily Deal & Live Try-On */}
       {showShop && (
         <ShopModal
           snap={snap}
@@ -1190,8 +1240,12 @@ export default function App() {
           engine={engineRef.current}
           feedback={shopFeedback}
           onNotice={showNotice}
-          onClose={() => setShowShop(false)}
+          onClose={() => {
+            engineRef.current?.clearShopPreview();
+            setShowShop(false);
+          }}
           onOpenRewards={() => {
+            engineRef.current?.clearShopPreview();
             setShowShop(false);
             setShowRewards(true);
           }}
@@ -1443,7 +1497,14 @@ export default function App() {
             style={{ backgroundColor: 'rgba(13, 15, 24, 0.96)' }}
           >
             {snap.mode === 'cup' && snap.cupCompleted ? (
-              <Crown className="w-12 h-12 mx-auto mb-3 text-amber-300" />
+              <div className="w-28 h-28 mx-auto mb-3 rounded-2xl overflow-hidden border-2 border-amber-300/60 shadow-2xl bg-black/70">
+                <img
+                  src={IRAN_CUP_ART}
+                  alt="جام قهرمانی آتش‌میدان"
+                  referrerPolicy="no-referrer"
+                  className="w-full h-full object-cover"
+                />
+              </div>
             ) : (
               <Trophy
                 className={`w-11 h-11 mx-auto mb-3 ${
