@@ -1,8 +1,9 @@
 {
-  "appId": "com.danial.solarstriker",
-  "appName": "Solar Striker",
+  "appId": "ir.danial.atashmeydan",
+  "appName": "آتش‌میدان",
   "webDir": "dist",
   "server": {
-    "androidScheme": "https"
+    "androidScheme": "https",
+    "cleartext": true
   }
 }

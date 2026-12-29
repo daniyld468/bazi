@@ -36,14 +36,14 @@ export const RewardsModal: React.FC<RewardsModalProps> = ({ snap, engine, onClos
   const handleDailyClaim = () => {
     const res = engine?.claimDailyReward();
     if (res) {
-      setResultMsg(`جایزه روز ${res.day}: +${res.coins} سکه و +${res.xp} XP گرفته شد!`);
+      setResultMsg(`جایزه روز ${res.day}: +${res.coins} سکه و +${res.xp} تجربه گرفته شد!`);
     }
   };
 
   const handleClaimPass = (tier: number, coins: number) => {
     const ok = engine?.claimBattlePassTier(tier);
     if (ok) {
-      setResultMsg(`جایزه مرحله ${tier} پس فصلی دریافت شد! (+${coins} سکه)`);
+      setResultMsg(`جایزه مرحله ${tier} مسیر فصل دریافت شد! (+${coins} سکه)`);
     }
   };
 
@@ -62,7 +62,7 @@ export const RewardsModal: React.FC<RewardsModalProps> = ({ snap, engine, onClos
     setRotation(nextRot);
     window.setTimeout(() => {
       setSpinning(false);
-      setResultMsg(`برنده شدی: ${res.label}! (+${res.coins} سکه · +${res.xp} XP)`);
+      setResultMsg(`برنده شدی: ${res.label}! (+${res.coins} سکه · +${res.xp} تجربه)`);
     }, 3400);
   };
 
@@ -85,7 +85,7 @@ export const RewardsModal: React.FC<RewardsModalProps> = ({ snap, engine, onClos
         <div className="flex items-center justify-between gap-2 px-4 py-2.5 border-b border-white/10 shrink-0">
           <div className="flex items-center gap-2">
             <Gift className="w-5 h-5 text-amber-400" />
-            <h2 className="text-sm sm:text-base font-black text-white">جوایز روزانه و پس فصلی</h2>
+            <h2 className="text-sm sm:text-base font-black text-white">جوایز روزانه و مسیر فصل</h2>
           </div>
 
           <div className="flex items-center gap-2">
@@ -122,7 +122,7 @@ export const RewardsModal: React.FC<RewardsModalProps> = ({ snap, engine, onClos
               tab === 'pass' ? 'bg-cyan-400 text-zinc-950' : 'text-zinc-400 hover:text-white'
             }`}
           >
-            پس فصلی{claimablePassCount > 0 ? ` (${claimablePassCount})` : ''}
+            مسیر فصل{claimablePassCount > 0 ? ` (${claimablePassCount})` : ''}
           </button>
           <button
             type="button"
@@ -202,7 +202,7 @@ export const RewardsModal: React.FC<RewardsModalProps> = ({ snap, engine, onClos
                       سطح {levelInfo.level} · {levelInfo.title}
                     </p>
                     <p className="text-[10px] text-zinc-300 tabular-nums">
-                      {levelInfo.currentXp} / {levelInfo.nextXp} XP تا سطح بعد
+                      {levelInfo.currentXp} / {levelInfo.nextXp} تجربه تا سطح بعد
                     </p>
                   </div>
                 </div>
@@ -234,7 +234,7 @@ export const RewardsModal: React.FC<RewardsModalProps> = ({ snap, engine, onClos
                           </span>
                         </div>
                         <p className="text-[10px] text-zinc-400 tabular-nums mt-0.5">
-                          نیاز: سطح {t.reqLevel} · +{t.coins} سکه · +{t.xp} XP
+                          نیاز: سطح {t.reqLevel} · +{t.coins} سکه · +{t.xp} تجربه
                         </p>
                       </div>
                       <button
@@ -320,9 +320,9 @@ export const RewardsModal: React.FC<RewardsModalProps> = ({ snap, engine, onClos
               </div>
 
               <div className="flex flex-col items-center sm:items-start gap-3 text-center sm:text-right">
-                <h3 className="text-base font-black text-fuchsia-200">گردونه شانس جک‌پات ۷۷۷</h3>
+                <h3 className="text-base font-black text-fuchsia-200">گردونه شانس جایزه بزرگ ۷۷۷</h3>
                 <p className="text-xs text-zinc-400 max-w-[230px] leading-relaxed">
-                  هر روز یک چرخش کاملاً رایگان داری. شانس بردن ۷۷۷ سکه و XP ویژه!
+                  هر روز یک چرخش کاملاً رایگان داری. شانس بردن ۷۷۷ سکه و امتیاز تجربه ویژه!
                 </p>
                 <button
                   type="button"

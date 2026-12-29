@@ -1,12 +1,25 @@
-name: Build Android APK
+name: Build AtashMeydan APKs (Myket + Admin)
 
 on:
   push:
   workflow_dispatch:
 
 jobs:
-  build-apk:
+  build-apks:
     runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        include:
+          - variant: Myket
+            admin_build: "false"
+            artifact_name: AtashMeydan-Myket-APK
+            app_id: ir.danial.atashmeydan
+            app_name: آتش‌میدان
+          - variant: Admin
+            admin_build: "true"
+            artifact_name: AtashMeydan-Admin-APK
+            app_id: ir.danial.atashmeydan.admin
+            app_name: آتش‌میدان مدیریت
 
     steps:
       - name: Checkout repository
@@ -23,23 +36,32 @@ jobs:
           distribution: temurin
           java-version: 21
 
-      - name: Install web dependencies and build
+      - name: Install web dependencies and build (${{ matrix.variant }})
+        env:
+          VITE_ADMIN_BUILD: ${{ matrix.admin_build }}
         run: |
           npm install --legacy-peer-deps
           npm run build
 
-      - name: Install Capacitor and create Android project
+      - name: Configure Capacitor & Android project (${{ matrix.variant }})
         run: |
-          if [ ! -f "capacitor.config.json" ]; then
-            printf '{"appId":"com.danial.solarstriker","appName":"Solar Striker","webDir":"dist","server":{"androidScheme":"https","cleartext":true}}\n' > capacitor.config.json
-          fi
+          printf '{"appId":"%s","appName":"%s","webDir":"dist","server":{"androidScheme":"https","cleartext":true}}\n' "${{ matrix.app_id }}" "${{ matrix.app_name }}" > capacitor.config.json
           npm install --no-save --legacy-peer-deps @capacitor/core@7 @capacitor/cli@7 @capacitor/android@7
-          if [ ! -d "android" ]; then
-            npx cap add android
-          fi
+          rm -rf android
+          npx cap add android
           MANIFEST="android/app/src/main/AndroidManifest.xml"
-          if [ -f "$MANIFEST" ] && ! grep -q "usesCleartextTraffic" "$MANIFEST"; then
-            sed -i 's/<application /<application android:usesCleartextTraffic="true" /' "$MANIFEST"
+          if [ -f "$MANIFEST" ]; then
+            if ! grep -q "usesCleartextTraffic" "$MANIFEST"; then
+              sed -i 's/<application /<application android:usesCleartextTraffic="true" /' "$MANIFEST"
+            fi
+            if ! grep -q "screenOrientation" "$MANIFEST"; then
+              sed -i 's/android:name=".MainActivity"/android:name=".MainActivity" android:screenOrientation="sensorLandscape"/' "$MANIFEST"
+            fi
+          fi
+          GRADLE="android/app/build.gradle"
+          if [ -f "$GRADLE" ]; then
+            sed -i 's/versionCode [0-9]\+/versionCode 1/' "$GRADLE"
+            sed -i 's/versionName "[^"]*"/versionName "1.0.0"/' "$GRADLE"
           fi
           npx cap sync android
 
@@ -58,7 +80,7 @@ jobs:
             done
           fi
 
-      - name: Build Debug APK
+      - name: Build APK (${{ matrix.variant }})
         working-directory: android
         run: |
           SDK_DIR="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
@@ -70,9 +92,9 @@ jobs:
           chmod +x gradlew
           ./gradlew assembleDebug --no-daemon
 
-      - name: Upload APK artifact
+      - name: Upload ${{ matrix.variant }} APK artifact
         uses: actions/upload-artifact@v4
         with:
-          name: Solar-Striker-APK
+          name: ${{ matrix.artifact_name }}
           path: android/app/build/outputs/apk/debug/app-debug.apk
           retention-days: 30

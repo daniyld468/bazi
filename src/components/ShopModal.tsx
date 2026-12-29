@@ -686,7 +686,7 @@ export const ShopModal: React.FC<ShopModalProps> = ({
                   <h3 className="text-xl font-black text-white mt-0.5">{crateResult.name}</h3>
                   {crateResult.xpBonus && (
                     <p className="text-xs font-black text-emerald-300 mt-1 tabular-nums">
-                      +{crateResult.xpBonus} XP جایزه ویژه!
+                      +{crateResult.xpBonus} تجربه جایزه ویژه!
                     </p>
                   )}
                 </div>

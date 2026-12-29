@@ -2,7 +2,6 @@ import React, { useCallback, useEffect, useState } from 'react';
 import {
   CheckCircle2,
   Crown,
-  Download,
   Globe,
   RefreshCw,
   Server,
@@ -24,7 +23,7 @@ import {
   setSavedServerUrl,
   submitLeaderboardScore,
 } from '../game/netClient';
-import { GameSnapshot, SHOP_SKINS } from '../game/types';
+import { GameSnapshot, IS_ADMIN_BUILD, SHOP_SKINS } from '../game/types';
 
 interface LeaderboardModalProps {
   snap: GameSnapshot;
@@ -43,8 +42,8 @@ const SORT_TABS: Array<{ id: LeaderboardSort; label: string }> = [
 function getMetricValue(entry: LeaderboardEntry, sort: LeaderboardSort): string {
   if (sort === 'wins') return `${entry.wins} برد`;
   if (sort === 'survival') return `${entry.bestSurvival} دفاع`;
-  if (sort === 'speed') return `${entry.fastestShotKmh} km/h`;
-  return `${entry.mmr} MMR`;
+  if (sort === 'speed') return `${entry.fastestShotKmh} ک/س`;
+  return `${entry.mmr} امتیاز`;
 }
 
 function getSkinSwatch(skinId: string): string {
@@ -57,7 +56,7 @@ export const LeaderboardModal: React.FC<LeaderboardModalProps> = ({
   initialView = 'board',
   onClose,
 }) => {
-  const [view, setView] = useState<'board' | 'server'>(initialView);
+  const [view, setView] = useState<'board' | 'server'>(IS_ADMIN_BUILD ? initialView : 'board');
   const [sort, setSort] = useState<LeaderboardSort>('mmr');
   const [entries, setEntries] = useState<LeaderboardEntry[]>([]);
   const [me, setMe] = useState<LeaderboardEntry | null>(null);
@@ -162,26 +161,31 @@ export const LeaderboardModal: React.FC<LeaderboardModalProps> = ({
           <div className="flex items-center gap-2 min-w-0">
             <Trophy className="w-5 h-5 text-amber-400 shrink-0" />
             <div className="min-w-0">
-              <h2 className="text-sm sm:text-base font-black text-white truncate">جدول رده‌بندی و سرور ایران</h2>
+              <h2 className="text-sm sm:text-base font-black text-white truncate">
+                {IS_ADMIN_BUILD ? 'رده‌بندی و تنظیمات سرور' : 'رده‌بندی پهلوانان آتش‌میدان'}
+              </h2>
               <p className="text-[10px] text-zinc-400 truncate">
-                {activeServerLabel} · {totalPlayers} قهرمان
+                {IS_ADMIN_BUILD ? `${activeServerLabel} · ` : 'رقابت زنده ایران · '}
+                {totalPlayers} پهلوان
               </p>
             </div>
           </div>
 
           <div className="flex items-center gap-1.5 shrink-0">
-            <button
-              type="button"
-              onClick={() => setView(view === 'board' ? 'server' : 'board')}
-              className={`min-h-[38px] px-3 rounded-xl border text-xs font-black inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap ${
-                view === 'server'
-                  ? 'border-cyan-400 bg-cyan-500/20 text-cyan-200'
-                  : 'border-white/15 bg-white/5 text-zinc-200 hover:bg-white/10'
-              }`}
-            >
-              <Server className="w-3.5 h-3.5" />
-              <span>{view === 'server' ? 'بازگشت به جدول' : 'تنظیم سرور VPS'}</span>
-            </button>
+            {IS_ADMIN_BUILD && (
+              <button
+                type="button"
+                onClick={() => setView(view === 'board' ? 'server' : 'board')}
+                className={`min-h-[38px] px-3 rounded-xl border text-xs font-black inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap ${
+                  view === 'server'
+                    ? 'border-cyan-400 bg-cyan-500/20 text-cyan-200'
+                    : 'border-white/15 bg-white/5 text-zinc-200 hover:bg-white/10'
+                }`}
+              >
+                <Server className="w-3.5 h-3.5" />
+                <span>{view === 'server' ? 'بازگشت به جدول' : 'تنظیم سرور'}</span>
+              </button>
+            )}
 
             <button
               type="button"
@@ -248,9 +252,9 @@ export const LeaderboardModal: React.FC<LeaderboardModalProps> = ({
               ) : offlineErr ? (
                 <div className="py-8 text-center space-y-2">
                   <WifiOff className="w-8 h-8 text-rose-400 mx-auto" />
-                  <p className="text-sm font-black text-white">سرور لیدربورد در دسترس نیست</p>
+                  <p className="text-sm font-black text-white">سرور رده‌بندی در دسترس نیست</p>
                   <p className="text-xs text-zinc-400">
-                    از دکمه «تنظیم سرور VPS» آدرس سرور ایران یا شبکه محلی را بررسی کن.
+                    اتصال اینترنت خود را بررسی کنید و دوباره تلاش کنید.
                   </p>
                 </div>
               ) : entries.length === 0 ? (
@@ -318,7 +322,7 @@ export const LeaderboardModal: React.FC<LeaderboardModalProps> = ({
                               />
                               <span className="text-xs font-bold text-white truncate">{e.name}</span>
                               <span className="text-[10px] text-zinc-400 whitespace-nowrap">
-                                {e.league} · Lv.{e.level}
+                                {e.league} · سطح {e.level}
                               </span>
                             </div>
                             <span className="text-xs font-black text-amber-300 tabular-nums whitespace-nowrap">
@@ -342,21 +346,19 @@ export const LeaderboardModal: React.FC<LeaderboardModalProps> = ({
                 <span className="font-black text-white truncate">{snap.stats.playerName}</span>
               </div>
               <span className="font-black text-amber-300 tabular-nums whitespace-nowrap">
-                {snap.stats.mmr} MMR · {snap.stats.wins} برد
+                {snap.stats.mmr} امتیاز · {snap.stats.wins} برد
               </span>
             </div>
           </>
         ) : (
-          /* Iran VPS Configuration Panel */
+          /* Admin-only Iran Server Configuration Panel */
           <div className="flex-1 overflow-y-auto p-4 sm:p-5 space-y-4">
             <div className="p-3.5 rounded-2xl border border-cyan-400/25 bg-cyan-500/10 flex items-start gap-2.5">
               <Globe className="w-5 h-5 text-cyan-300 shrink-0 mt-0.5" />
               <div className="space-y-1 text-xs leading-relaxed">
-                <p className="font-black text-white">آماده اتصال مستقیم به سرور VPS ایران</p>
+                <p className="font-black text-white">تنظیم آدرس سرور اختصاصی ایران</p>
                 <p className="text-zinc-300">
-                  این بازی بدون وابستگی به فایربیس یا سرویس‌های فیلترشده طراحی شده است. بعد از راه‌اندازی سرور با راهنمای
-                  <span className="text-cyan-200 font-bold"> VPS_DEPLOY_GUIDE_FA.md </span>
-                  آدرس آن را اینجا وارد کن تا لیدربورد و بازی آنلاین روی سرور اختصاصی خودت اجرا شود.
+                  این بخش فقط در نسخه مدیریت نمایش داده می‌شود و برای تغییر یا آزمایش آدرس سرور ایران کاربرد دارد.
                 </p>
               </div>
             </div>
@@ -443,23 +445,6 @@ export const LeaderboardModal: React.FC<LeaderboardModalProps> = ({
               >
                 سرور پیش‌فرض
               </button>
-            </div>
-
-            <div className="p-3 rounded-2xl border border-white/10 bg-black/45 flex flex-wrap items-center justify-between gap-2">
-              <div className="text-[11px] text-zinc-300 leading-relaxed min-w-0">
-                <p className="font-bold text-white">نصب مستقیم بدون نیاز به GitHub (مناسب مخزن خصوصی)</p>
-                <p className="text-[10px] text-zinc-400">
-                  فایل را دانلود و روی سرور آپلود کن، سپس بزن: <code dir="ltr" className="text-emerald-300">sudo bash solar-striker-vps-setup.sh</code>
-                </p>
-              </div>
-              <a
-                href="/api/vps-bundle"
-                download="solar-striker-vps-setup.sh"
-                className="inline-flex items-center gap-1.5 min-h-[38px] px-3.5 rounded-xl bg-emerald-500/20 hover:bg-emerald-500/32 border border-emerald-400/45 text-emerald-200 text-[11px] font-black whitespace-nowrap shrink-0"
-              >
-                <Download className="w-3.5 h-3.5" />
-                <span>دانلود اسکریپت کامل VPS</span>
-              </a>
             </div>
           </div>
         )}

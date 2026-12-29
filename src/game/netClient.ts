@@ -142,9 +142,111 @@ export interface ServerHealth {
   mode?: string;
   uptimeSec?: number;
   playersRanked: number;
+  totalUsers?: number;
+  openTickets?: number;
   activeRooms: number;
   onlinePlayers?: number;
+  forceUpdate?: boolean;
   latencyMs: number;
+}
+
+export interface RemoteAppStatus {
+  ok: boolean;
+  latestVersionCode: number;
+  latestVersionName: string;
+  minVersionCode: number;
+  forceUpdate: boolean;
+  updateTitle: string;
+  updateMessage: string;
+  updateUrl: string;
+  maintenanceMode: boolean;
+  maintenanceMessage: string;
+  onlinePlayers?: number;
+  publicRooms?: number;
+}
+
+export interface AccountUser {
+  numericId: number;
+  playerId: string;
+  username: string;
+  displayName: string;
+  coins: number;
+  xp: number;
+  mmr: number;
+  wins: number;
+  losses: number;
+  bestStreak: number;
+  bestSurvivalRally: number;
+  fastestShotKmh: number;
+  totalGoals: number;
+  cupsWon: number;
+  equippedArena: string;
+  equippedSkin: string;
+  equippedBall: string;
+  equippedTrail: string;
+  equippedGoalFx: string;
+  unlockedArenas: string[];
+  unlockedSkins: string[];
+  unlockedBalls: string[];
+  unlockedTrails: string[];
+  unlockedGoalFx: string[];
+  upgrades: { power: number; speed: number; charge: number };
+  banned: boolean;
+  banReason: string;
+  createdAt: number;
+  lastLoginAt: number;
+  updatedAt: number;
+}
+
+export interface TicketMessage {
+  sender: 'user' | 'admin';
+  name: string;
+  text: string;
+  at: number;
+}
+
+export interface SupportTicket {
+  id: number;
+  numericId: number;
+  authorName: string;
+  category: string;
+  subject: string;
+  status: 'open' | 'answered' | 'closed';
+  messages: TicketMessage[];
+  createdAt: number;
+  updatedAt: number;
+}
+
+export interface AdminOverviewStats {
+  totalUsers: number;
+  bannedUsers: number;
+  onlinePlayers: number;
+  activeRooms: number;
+  openTickets: number;
+  totalTickets: number;
+  rankedPlayers: number;
+}
+
+// Keep session Bearer tokens strictly in JS memory (never stored in localStorage/sessionStorage)
+let memUserToken = '';
+let memAdminToken = '';
+let memCurrentUserNumericId: number | null = null;
+
+export function getUserSessionToken(): string {
+  return memUserToken;
+}
+
+export function setUserSession(token: string, numericId: number | null): void {
+  memUserToken = token;
+  memCurrentUserNumericId = numericId;
+}
+
+export function getAdminSessionToken(): string {
+  return memAdminToken;
+}
+
+export function setAdminSessionToken(token: string): void {
+  memAdminToken = token;
 }
 
 const VPS_SERVER_KEY = 'solar_striker_vps_url';
@@ -304,6 +406,244 @@ export async function fetchOpenRooms(customAddress?: string): Promise<OpenRoomsR
   } catch {
     return { open: [], onlinePlayers: 0, reachable: false };
   }
+}
+
+async function apiJson<T>(
+  path: string,
+  options: {
+    method?: string;
+    body?: unknown;
+    token?: string;
+    timeoutMs?: number;
+  } = {},
+): Promise<{ ok: boolean; status: number; data: T & { error?: string; ok?: boolean; banned?: boolean; needsSetup?: boolean } }> {
+  try {
+    const base = normalizeServerHttpBase();
+    const headers: Record<string, string> = {};
+    if (options.body !== undefined) headers['Content-Type'] = 'application/json';
+    if (options.token) headers.Authorization = `Bearer ${options.token}`;
+    const res = await fetch(`${base}${path}`, {
+      method: options.method || 'GET',
+      headers,
+      body: options.body !== undefined ? JSON.stringify(options.body) : undefined,
+      signal: AbortSignal.timeout(options.timeoutMs ?? 6000),
+    });
+    const data = (await res.json().catch(() => ({}))) as T & {
+      error?: string;
+      ok?: boolean;
+      banned?: boolean;
+      needsSetup?: boolean;
+    };
+    return { ok: res.ok && data.ok !== false, status: res.status, data };
+  } catch {
+    return {
+      ok: false,
+      status: 0,
+      data: { ok: false, error: 'ارتباط با سرور برقرار نشد. اینترنت را بررسی کنید.' } as T & {
+        error?: string;
+        ok?: boolean;
+      },
+    };
+  }
+}
+
+export async function fetchAppStatus(): Promise<RemoteAppStatus | null> {
+  const res = await apiJson<RemoteAppStatus>('/api/app-status', { timeoutMs: 4000 });
+  if (!res.ok) return null;
+  return res.data;
+}
+
+export async function registerAccount(payload: {
+  username: string;
+  password: string;
+  displayName: string;
+  initialStats?: Record<string, unknown>;
+}) {
+  const res = await apiJson<{ token: string; user: AccountUser }>('/api/auth/register', {
+    method: 'POST',
+    body: payload,
+  });
+  if (res.ok && res.data.token && res.data.user) {
+    setUserSession(res.data.token, res.data.user.numericId);
+  }
+  return res;
+}
+
+export async function loginAccount(payload: { username: string; password: string }) {
+  const res = await apiJson<{ token: string; user: AccountUser }>('/api/auth/login', {
+    method: 'POST',
+    body: payload,
+  });
+  if (res.ok && res.data.token && res.data.user) {
+    setUserSession(res.data.token, res.data.user.numericId);
+  }
+  return res;
+}
+
+export async function logoutAccount(): Promise<void> {
+  if (memUserToken) {
+    await apiJson('/api/auth/logout', { method: 'POST', token: memUserToken });
+  }
+  setUserSession('', null);
+}
+
+export async function fetchCurrentUser() {
+  if (!memUserToken) return null;
+  const res = await apiJson<{ user: AccountUser }>('/api/auth/me', { token: memUserToken });
+  if (!res.ok) {
+    if (res.status === 401 || res.status === 403) setUserSession('', null);
+    return null;
+  }
+  return res.data.user;
+}
+
+export async function updateAccountProfile(payload: {
+  displayName?: string;
+  equippedArena?: string;
+  equippedSkin?: string;
+  equippedBall?: string;
+  equippedTrail?: string;
+  equippedGoalFx?: string;
+}) {
+  return apiJson<{ user: AccountUser }>('/api/profile/update', {
+    method: 'POST',
+    body: payload,
+    token: memUserToken,
+  });
+}
+
+export async function syncAccountProfile(payload: Record<string, unknown>) {
+  if (!memUserToken) return null;
+  return apiJson<{ user: AccountUser }>('/api/profile/sync', {
+    method: 'POST',
+    body: payload,
+    token: memUserToken,
+  });
+}
+
+export async function changeAccountPassword(currentPassword: string, newPassword: string) {
+  return apiJson<{ ok: boolean }>('/api/profile/change-password', {
+    method: 'POST',
+    body: { currentPassword, newPassword },
+    token: memUserToken,
+  });
+}
+
+export async function fetchMyTickets() {
+  return apiJson<{ tickets: SupportTicket[] }>('/api/tickets/mine', { token: memUserToken });
+}
+
+export async function createSupportTicket(payload: {
+  category: string;
+  subject: string;
+  message: string;
+}) {
+  return apiJson<{ ticket: SupportTicket }>('/api/tickets', {
+    method: 'POST',
+    body: payload,
+    token: memUserToken,
+  });
+}
+
+export async function replyMyTicket(ticketId: number, message: string) {
+  return apiJson<{ ticket: SupportTicket }>(`/api/tickets/${ticketId}/reply`, {
+    method: 'POST',
+    body: { message },
+    token: memUserToken,
+  });
+}
+
+// ---------------- Admin APIs ----------------
+export async function fetchAdminStatus() {
+  return apiJson<{ configured: boolean; source: 'env' | 'claimed' | 'none' }>('/api/admin/status');
+}
+
+export async function bootstrapAdminPassword(password: string) {
+  const res = await apiJson<{ token: string }>('/api/admin/bootstrap', {
+    method: 'POST',
+    body: { password },
+  });
+  if (res.ok && res.data.token) setAdminSessionToken(res.data.token);
+  return res;
+}
+
+export async function loginAdmin(password: string) {
+  const res = await apiJson<{ token: string }>('/api/admin/login', {
+    method: 'POST',
+    body: { password },
+  });
+  if (res.ok && res.data.token) setAdminSessionToken(res.data.token);
+  return res;
+}
+
+export async function logoutAdmin(): Promise<void> {
+  if (memAdminToken) {
+    await apiJson('/api/admin/logout', { method: 'POST', token: memAdminToken });
+  }
+  setAdminSessionToken('');
+}
+
+export async function fetchAdminOverview() {
+  return apiJson<{ stats: AdminOverviewStats; appConfig: RemoteAppStatus }>('/api/admin/overview', {
+    token: memAdminToken,
+  });
+}
+
+export async function fetchAdminUsers(query = '') {
+  const qs = query ? `?q=${encodeURIComponent(query)}` : '';
+  return apiJson<{ total: number; users: AccountUser[] }>(`/api/admin/users${qs}`, {
+    token: memAdminToken,
+  });
+}
+
+export async function createAdminUser(payload: {
+  username: string;
+  displayName: string;
+  password: string;
+  coins?: number;
+}) {
+  return apiJson<{ user: AccountUser }>('/api/admin/users', {
+    method: 'POST',
+    body: payload,
+    token: memAdminToken,
+  });
+}
+
+export async function updateAdminUser(numericId: number, payload: Record<string, unknown>) {
+  return apiJson<{ user: AccountUser }>(`/api/admin/users/${numericId}`, {
+    method: 'PATCH',
+    body: payload,
+    token: memAdminToken,
+  });
+}
+
+export async function deleteAdminUser(numericId: number) {
+  return apiJson<{ ok: boolean }>(`/api/admin/users/${numericId}`, {
+    method: 'DELETE',
+    token: memAdminToken,
+  });
+}
+
+export async function fetchAdminTickets(status = 'all') {
+  return apiJson<{ tickets: SupportTicket[] }>(`/api/admin/tickets?status=${encodeURIComponent(status)}`, {
+    token: memAdminToken,
+  });
+}
+
+export async function replyAdminTicket(ticketId: number, message: string, status: 'open' | 'answered' | 'closed') {
+  return apiJson<{ ticket: SupportTicket }>(`/api/admin/tickets/${ticketId}/reply`, {
+    method: 'POST',
+    body: { message, status },
+    token: memAdminToken,
+  });
+}
+
+export async function updateAdminAppConfig(payload: Partial<RemoteAppStatus>) {
+  return apiJson<{ appConfig: RemoteAppStatus }>('/api/admin/app-config', {
+    method: 'PUT',
+    body: payload,
+    token: memAdminToken,
+  });
 }
 
 export interface NetClientCallbacks {
@@ -482,6 +822,7 @@ export class ArenaNetClient {
       arenaId,
       targetScore,
       profile,
+      numericId: memCurrentUserNumericId ?? undefined,
       isPublic: options?.isPublic !== false,
       roomName: (options?.roomName || '').trim().slice(0, 22),
     });
@@ -492,7 +833,12 @@ export class ArenaNetClient {
   }
 
   public joinRoom(code: string, profile: NetProfile): void {
-    this.send({ type: 'room:join', code: code.toUpperCase().trim(), profile });
+    this.send({
+      type: 'room:join',
+      code: code.toUpperCase().trim(),
+      profile,
+      numericId: memCurrentUserNumericId ?? undefined,
+    });
   }
 
   public startMatch(): void {

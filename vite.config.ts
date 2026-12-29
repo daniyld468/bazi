@@ -15,9 +15,9 @@ export default defineConfig(() => {
         includeAssets: ['icon.svg', 'apple-touch-icon.png'],
         manifest: {
           id: '/',
-          name: 'آرنا توپ‌های آتشین — Solar Striker',
-          short_name: 'توپ آتشین',
-          description: 'بازی ورزشی سه‌بعدی آفلاین با ۴ زمین متفاوت، شاپ و حالت دونفره. سازنده: دانیال عبدالهی',
+          name: 'آتش‌میدان — نبرد توپ‌های آتشین',
+          short_name: 'آتش‌میدان',
+          description: 'بازی ورزشی سه‌بعدی ایرانی، روان و مخصوص موبایل با ۴ میدان ایرانی، حساب کاربری و رقابت آنلاین. سازنده: دانیال عبدالهی',
           theme_color: '#0b0912',
           background_color: '#0b0912',
           display: 'fullscreen',

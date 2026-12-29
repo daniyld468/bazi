@@ -13,12 +13,21 @@ const isProd = process.env.NODE_ENV === 'production';
 const API_ONLY = process.env.API_ONLY === '1' || process.env.API_ONLY === 'true';
 const DATA_DIR = path.resolve(process.env.DATA_DIR || path.join(__dirname, 'data'));
 const LEADERBOARD_FILE = path.join(DATA_DIR, 'leaderboard.json');
+const USERS_FILE = path.join(DATA_DIR, 'users.json');
+const TICKETS_FILE = path.join(DATA_DIR, 'tickets.json');
+const APP_CONFIG_FILE = path.join(DATA_DIR, 'app-config.json');
+const ADMIN_AUTH_FILE = path.join(DATA_DIR, 'admin-auth.json');
 const ALLOWED_CORS_ORIGINS = (process.env.CORS_ORIGINS || '')
   .split(',')
   .map((s) => s.trim())
   .filter(Boolean);
 const MAX_LEADERBOARD_ENTRIES = 500;
 const VALID_SKINS = new Set(['striker', 'samurai', 'valkyrie', 'titan']);
+const VALID_ARENAS = new Set(['desert', 'arctic', 'tokyo', 'magma']);
+const VALID_BALLS = new Set(['solar', 'frost', 'void', 'obsidian']);
+const VALID_TRAILS = new Set(['solar', 'neon', 'frost', 'dragon']);
+const VALID_GOAL_FX = new Set(['volcano', 'thunder', 'aurora', 'goldnova']);
+const VALID_TICKET_CATEGORIES = new Set(['bug', 'account', 'coin', 'report', 'suggestion']);
 
 interface LeaderboardEntry {
   playerId: string;
@@ -94,16 +103,339 @@ function scheduleSaveLeaderboard(): void {
 }
 
 const submitHits = new Map<string, { count: number; resetAt: number }>();
-function checkRateLimit(ip: string, maxPerMin = 24): boolean {
+function checkRateLimit(ip: string, maxPerMin = 24, bucket = 'default'): boolean {
   const now = Date.now();
-  const rec = submitHits.get(ip);
+  const key = `${bucket}:${ip}`;
+  const rec = submitHits.get(key);
   if (!rec || now > rec.resetAt) {
-    submitHits.set(ip, { count: 1, resetAt: now + 60_000 });
+    submitHits.set(key, { count: 1, resetAt: now + 60_000 });
     return true;
   }
   if (rec.count >= maxPerMin) return false;
   rec.count++;
   return true;
+}
+
+// ============================================================
+// Accounts (Numeric IDs + scrypt Passwords), Tickets, AppConfig, Admin
+// ============================================================
+
+interface UserAccount {
+  numericId: number;
+  playerId: string;
+  username: string;
+  displayName: string;
+  passwordSalt: string;
+  passwordHash: string;
+  coins: number;
+  xp: number;
+  mmr: number;
+  wins: number;
+  losses: number;
+  bestStreak: number;
+  bestSurvivalRally: number;
+  fastestShotKmh: number;
+  totalGoals: number;
+  cupsWon: number;
+  equippedArena: string;
+  equippedSkin: string;
+  equippedBall: string;
+  equippedTrail: string;
+  equippedGoalFx: string;
+  unlockedArenas: string[];
+  unlockedSkins: string[];
+  unlockedBalls: string[];
+  unlockedTrails: string[];
+  unlockedGoalFx: string[];
+  upgrades: { power: number; speed: number; charge: number };
+  banned: boolean;
+  banReason: string;
+  createdAt: number;
+  lastLoginAt: number;
+  updatedAt: number;
+}
+
+interface TicketMessage {
+  sender: 'user' | 'admin';
+  name: string;
+  text: string;
+  at: number;
+}
+
+interface SupportTicket {
+  id: number;
+  numericId: number;
+  authorName: string;
+  category: string;
+  subject: string;
+  status: 'open' | 'answered' | 'closed';
+  messages: TicketMessage[];
+  createdAt: number;
+  updatedAt: number;
+}
+
+interface RemoteAppConfig {
+  latestVersionCode: number;
+  latestVersionName: string;
+  minVersionCode: number;
+  forceUpdate: boolean;
+  updateTitle: string;
+  updateMessage: string;
+  updateUrl: string;
+  maintenanceMode: boolean;
+  maintenanceMessage: string;
+  updatedAt: number;
+}
+
+interface AdminAuthRecord {
+  salt: string;
+  hash: string;
+  claimedAt: number;
+}
+
+function hashPassword(password: string, existingSalt?: string): { salt: string; hash: string } {
+  const salt = existingSalt || crypto.randomBytes(16).toString('hex');
+  const hash = crypto.scryptSync(password, salt, 64).toString('hex');
+  return { salt, hash };
+}
+
+function verifyPassword(password: string, salt: string, expectedHashHex: string): boolean {
+  try {
+    const derived = crypto.scryptSync(password, salt, 64);
+    const expected = Buffer.from(expectedHashHex, 'hex');
+    if (derived.length !== expected.length) return false;
+    return crypto.timingSafeEqual(derived, expected);
+  } catch {
+    return false;
+  }
+}
+
+function safeEqualText(a: string, b: string): boolean {
+  const ha = crypto.createHash('sha256').update(a).digest();
+  const hb = crypto.createHash('sha256').update(b).digest();
+  return crypto.timingSafeEqual(ha, hb);
+}
+
+function sanitizeText(raw: unknown, maxLen: number): string {
+  return String(raw || '')
+    .replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/g, '')
+    .trim()
+    .slice(0, maxLen);
+}
+
+function sanitizeUsername(raw: unknown): string {
+  return String(raw || '')
+    .trim()
+    .toLowerCase()
+    .replace(/[^a-z0-9._-]/g, '')
+    .slice(0, 24);
+}
+
+function safeHttpUrl(raw: unknown): string {
+  const s = String(raw || '').trim().slice(0, 300);
+  if (!s) return '';
+  try {
+    const u = new URL(s);
+    if (u.protocol === 'http:' || u.protocol === 'https:') return u.toString();
+    return '';
+  } catch {
+    return '';
+  }
+}
+
+function writeJsonAtomic(filePath: string, data: unknown): void {
+  try {
+    fs.mkdirSync(DATA_DIR, { recursive: true });
+    const tmp = `${filePath}.tmp`;
+    fs.writeFileSync(tmp, JSON.stringify(data, null, 2), 'utf8');
+    fs.renameSync(tmp, filePath);
+  } catch {
+    // Ignore write failure on read-only FS
+  }
+}
+
+function readJsonFile<T>(filePath: string, fallback: T): T {
+  try {
+    if (!fs.existsSync(filePath)) return fallback;
+    const raw = fs.readFileSync(filePath, 'utf8');
+    return JSON.parse(raw) as T;
+  } catch {
+    return fallback;
+  }
+}
+
+let users: UserAccount[] = (() => {
+  const loaded = readJsonFile<unknown>(USERS_FILE, []);
+  return Array.isArray(loaded)
+    ? loaded.filter((u): u is UserAccount => !!u && typeof u.numericId === 'number' && typeof u.username === 'string')
+    : [];
+})();
+
+let tickets: SupportTicket[] = (() => {
+  const loaded = readJsonFile<unknown>(TICKETS_FILE, []);
+  return Array.isArray(loaded)
+    ? loaded.filter((t): t is SupportTicket => !!t && typeof t.id === 'number' && Array.isArray(t.messages))
+    : [];
+})();
+
+const DEFAULT_APP_CONFIG: RemoteAppConfig = {
+  latestVersionCode: 1,
+  latestVersionName: '1.0.0',
+  minVersionCode: 1,
+  forceUpdate: false,
+  updateTitle: 'نسخه جدید آتش‌میدان منتشر شد!',
+  updateMessage: 'برای ادامه بازی و دسترسی به امکانات جدید، لطفاً نسخه جدید را از مایکت دریافت کنید.',
+  updateUrl: 'https://myket.ir/app/ir.danial.atashmeydan',
+  maintenanceMode: false,
+  maintenanceMessage: 'سرور موقتاً در حال به‌روزرسانی است. لطفاً چند دقیقه دیگر دوباره تلاش کنید.',
+  updatedAt: Date.now(),
+};
+
+let appConfig: RemoteAppConfig = {
+  ...DEFAULT_APP_CONFIG,
+  ...readJsonFile<Partial<RemoteAppConfig>>(APP_CONFIG_FILE, {}),
+};
+
+let adminAuth: AdminAuthRecord | null = (() => {
+  const rec = readJsonFile<Partial<AdminAuthRecord> | null>(ADMIN_AUTH_FILE, null);
+  if (rec && typeof rec.salt === 'string' && typeof rec.hash === 'string') {
+    return { salt: rec.salt, hash: rec.hash, claimedAt: Number(rec.claimedAt) || Date.now() };
+  }
+  return null;
+})();
+
+const userSessions = new Map<string, { numericId: number; expiresAt: number }>();
+const adminSessions = new Map<string, { expiresAt: number }>();
+const SESSION_TTL_MS = 7 * 24 * 60 * 60 * 1000;
+
+function extractBearerToken(req: express.Request): string {
+  const auth = String(req.headers.authorization || '');
+  if (auth.startsWith('Bearer ')) return auth.slice(7).trim();
+  return '';
+}
+
+function getAuthenticatedUser(req: express.Request): UserAccount | null {
+  const token = extractBearerToken(req);
+  if (!token) return null;
+  const sess = userSessions.get(hashToken(token));
+  if (!sess) return null;
+  if (Date.now() > sess.expiresAt) {
+    userSessions.delete(hashToken(token));
+    return null;
+  }
+  return users.find((u) => u.numericId === sess.numericId) ?? null;
+}
+
+function isAdminRequest(req: express.Request): boolean {
+  const token = extractBearerToken(req);
+  if (!token) return false;
+  const key = hashToken(token);
+  const sess = adminSessions.get(key);
+  if (!sess) return false;
+  if (Date.now() > sess.expiresAt) {
+    adminSessions.delete(key);
+    return false;
+  }
+  return true;
+}
+
+function createSessionToken(map: Map<string, { expiresAt: number }>, extra?: never): string;
+function createSessionToken<T extends { expiresAt: number }>(map: Map<string, T>, payload: Omit<T, 'expiresAt'>): string;
+function createSessionToken<T extends { expiresAt: number }>(map: Map<string, T>, payload?: Omit<T, 'expiresAt'>): string {
+  const token = crypto.randomBytes(32).toString('hex');
+  const key = hashToken(token);
+  map.set(key, { ...(payload || {}), expiresAt: Date.now() + SESSION_TTL_MS } as T);
+  return token;
+}
+
+function nextNumericUserId(): number {
+  let maxId = 10000;
+  for (const u of users) {
+    if (u.numericId > maxId) maxId = u.numericId;
+  }
+  return maxId + 1;
+}
+
+function nextTicketId(): number {
+  let maxId = 1000;
+  for (const t of tickets) {
+    if (t.id > maxId) maxId = t.id;
+  }
+  return maxId + 1;
+}
+
+function publicUser(u: UserAccount) {
+  return {
+    numericId: u.numericId,
+    playerId: u.playerId,
+    username: u.username,
+    displayName: u.displayName,
+    coins: u.coins,
+    xp: u.xp,
+    mmr: u.mmr,
+    wins: u.wins,
+    losses: u.losses,
+    bestStreak: u.bestStreak,
+    bestSurvivalRally: u.bestSurvivalRally,
+    fastestShotKmh: u.fastestShotKmh,
+    totalGoals: u.totalGoals,
+    cupsWon: u.cupsWon,
+    equippedArena: u.equippedArena,
+    equippedSkin: u.equippedSkin,
+    equippedBall: u.equippedBall,
+    equippedTrail: u.equippedTrail,
+    equippedGoalFx: u.equippedGoalFx,
+    unlockedArenas: u.unlockedArenas,
+    unlockedSkins: u.unlockedSkins,
+    unlockedBalls: u.unlockedBalls,
+    unlockedTrails: u.unlockedTrails,
+    unlockedGoalFx: u.unlockedGoalFx,
+    upgrades: u.upgrades,
+    banned: u.banned,
+    banReason: u.banReason,
+    createdAt: u.createdAt,
+    lastLoginAt: u.lastLoginAt,
+    updatedAt: u.updatedAt,
+  };
+}
+
+function sanitizeStringArray(raw: unknown, allowed: Set<string>, fallback: string[]): string[] {
+  if (!Array.isArray(raw)) return fallback;
+  const out = new Set<string>(fallback);
+  for (const item of raw) {
+    const s = String(item || '');
+    if (allowed.has(s)) out.add(s);
+  }
+  return [...out];
+}
+
+function persistUsers(): void {
+  writeJsonAtomic(USERS_FILE, users);
+}
+
+function persistTickets(): void {
+  writeJsonAtomic(TICKETS_FILE, tickets);
+}
+
+function persistAppConfig(): void {
+  writeJsonAtomic(APP_CONFIG_FILE, appConfig);
+}
+
+function getEnvAdminPassword(): string {
+  return String(process.env.ADMIN_PASSWORD || '').trim();
+}
+
+function checkAdminPassword(candidate: string): boolean {
+  const envPw = getEnvAdminPassword();
+  if (envPw) return safeEqualText(candidate, envPw);
+  if (adminAuth) return verifyPassword(candidate, adminAuth.salt, adminAuth.hash);
+  return false;
+}
+
+function revokeUserSessions(numericId: number): void {
+  for (const [k, v] of userSessions.entries()) {
+    if (v.numericId === numericId) userSessions.delete(k);
+  }
 }
 
 function getLeagueName(mmr: number): string {
@@ -1052,16 +1384,24 @@ async function bootstrap() {
   // Configurable CORS for mobile APK / Iran VPS custom domains
   app.use('/api', (req, res, next) => {
     const origin = String(req.headers.origin || '');
+    const isAuthenticatedPath =
+      req.path.startsWith('/auth') ||
+      req.path.startsWith('/profile') ||
+      req.path.startsWith('/tickets') ||
+      req.path.startsWith('/admin');
+
     if (origin) {
       const isLocalOrigin =
         /^https?:\/\/(localhost|127\.0\.0\.1|192\.168\.\d+\.\d+|10\.\d+\.\d+\.\d+)(:\d+)?$/i.test(origin) ||
         origin === 'https://localhost' ||
         origin === 'capacitor://localhost';
-      if (isLocalOrigin || ALLOWED_CORS_ORIGINS.includes(origin) || ALLOWED_CORS_ORIGINS.includes('*')) {
+      const explicitlyAllowed = ALLOWED_CORS_ORIGINS.includes(origin);
+      const wildcardAllowed = !isAuthenticatedPath && ALLOWED_CORS_ORIGINS.includes('*');
+      if (isLocalOrigin || explicitlyAllowed || wildcardAllowed) {
         res.setHeader('Access-Control-Allow-Origin', origin);
         res.setHeader('Vary', 'Origin');
-        res.setHeader('Access-Control-Allow-Methods', 'GET,POST,OPTIONS');
-        res.setHeader('Access-Control-Allow-Headers', 'Content-Type');
+        res.setHeader('Access-Control-Allow-Methods', 'GET,POST,PUT,PATCH,DELETE,OPTIONS');
+        res.setHeader('Access-Control-Allow-Headers', 'Content-Type,Authorization');
       }
     }
     if (req.method === 'OPTIONS') {
@@ -1074,26 +1414,628 @@ async function bootstrap() {
   app.get('/api/health', (_req, res) => {
     res.json({
       ok: true,
-      service: 'solar-striker-server',
+      service: 'atashmeydan-server',
       mode: API_ONLY ? 'api-only' : 'full',
       uptimeSec: Math.round(process.uptime()),
       playersRanked: leaderboard.length,
+      totalUsers: users.length,
+      openTickets: tickets.filter((t) => t.status === 'open').length,
       activeRooms: rooms.size,
       publicRooms: getOpenPublicRooms().length,
       onlinePlayers: countOnlinePlayers(),
+      forceUpdate: appConfig.forceUpdate,
+      timestamp: Date.now(),
+    });
+  });
+
+  app.get('/api/app-status', (_req, res) => {
+    res.json({
+      ok: true,
+      ...appConfig,
+      onlinePlayers: countOnlinePlayers(),
+      publicRooms: getOpenPublicRooms().length,
       timestamp: Date.now(),
     });
   });
 
   app.get('/api/config', (_req, res) => {
     res.json({
-      region: process.env.SERVER_REGION || 'IR-Ready',
+      region: process.env.SERVER_REGION || 'IR-VPS',
       mode: API_ONLY ? 'api-only' : 'full',
       leaderboardEnabled: true,
       multiplayerEnabled: true,
+      accountsEnabled: true,
+      ticketsEnabled: true,
       wsPath: '/ws',
       publicUrl: process.env.PUBLIC_SERVER_URL || '',
     });
+  });
+
+  // ---------------- Auth & Player Profile ----------------
+  app.post('/api/auth/register', (req, res) => {
+    const ip = req.ip || req.socket.remoteAddress || 'unknown';
+    if (!checkRateLimit(ip, 10, 'register')) {
+      res.status(429).json({ ok: false, error: 'تعداد تلاش بیش از حد مجاز است. کمی صبر کنید.' });
+      return;
+    }
+    const body = (req.body || {}) as Record<string, unknown>;
+    const username = sanitizeUsername(body.username);
+    const password = String(body.password || '');
+    const displayName = sanitizePlayerName(body.displayName || username);
+
+    if (username.length < 3) {
+      res.status(400).json({ ok: false, error: 'نام کاربری باید حداقل ۳ حرف انگلیسی یا عدد باشد.' });
+      return;
+    }
+    if (password.length < 4 || password.length > 72) {
+      res.status(400).json({ ok: false, error: 'رمز عبور باید حداقل ۴ کاراکتر باشد.' });
+      return;
+    }
+    if (users.some((u) => u.username === username)) {
+      res.status(409).json({ ok: false, error: 'این نام کاربری قبلاً ثبت شده است.' });
+      return;
+    }
+
+    const numericId = nextNumericUserId();
+    const { salt, hash } = hashPassword(password);
+    const now = Date.now();
+    const seed = (body.initialStats || {}) as Record<string, unknown>;
+
+    const user: UserAccount = {
+      numericId,
+      playerId: `usr_${numericId}`,
+      username,
+      displayName,
+      passwordSalt: salt,
+      passwordHash: hash,
+      coins: 320,
+      xp: clampInt(seed.xp, 0, 50000),
+      mmr: clampInt(seed.mmr ?? 1000, 500, 1500),
+      wins: 0,
+      losses: 0,
+      bestStreak: 0,
+      bestSurvivalRally: clampInt(seed.bestSurvivalRally, 0, 300),
+      fastestShotKmh: clampInt(seed.fastestShotKmh, 0, 180),
+      totalGoals: 0,
+      cupsWon: 0,
+      equippedArena: VALID_ARENAS.has(String(seed.equippedArena)) ? String(seed.equippedArena) : 'desert',
+      equippedSkin: VALID_SKINS.has(String(seed.equippedSkin)) ? String(seed.equippedSkin) : 'striker',
+      equippedBall: VALID_BALLS.has(String(seed.equippedBall)) ? String(seed.equippedBall) : 'solar',
+      equippedTrail: VALID_TRAILS.has(String(seed.equippedTrail)) ? String(seed.equippedTrail) : 'solar',
+      equippedGoalFx: VALID_GOAL_FX.has(String(seed.equippedGoalFx)) ? String(seed.equippedGoalFx) : 'volcano',
+      unlockedArenas: ['desert'],
+      unlockedSkins: ['striker'],
+      unlockedBalls: ['solar'],
+      unlockedTrails: ['solar'],
+      unlockedGoalFx: ['volcano'],
+      upgrades: { power: 1, speed: 1, charge: 1 },
+      banned: false,
+      banReason: '',
+      createdAt: now,
+      lastLoginAt: now,
+      updatedAt: now,
+    };
+
+    users.push(user);
+    persistUsers();
+    const token = createSessionToken(userSessions, { numericId: user.numericId });
+    res.status(201).json({ ok: true, token, user: publicUser(user) });
+  });
+
+  app.post('/api/auth/login', (req, res) => {
+    const ip = req.ip || req.socket.remoteAddress || 'unknown';
+    if (!checkRateLimit(ip, 15, 'login')) {
+      res.status(429).json({ ok: false, error: 'تلاش بیش از حد مجاز. کمی صبر کنید.' });
+      return;
+    }
+    const body = (req.body || {}) as Record<string, unknown>;
+    const rawIdentifier = String(body.username || '').trim();
+    const password = String(body.password || '');
+    if (!rawIdentifier || !password) {
+      res.status(400).json({ ok: false, error: 'نام کاربری (یا شناسه عددی) و رمز را وارد کنید.' });
+      return;
+    }
+
+    const user = /^\d+$/.test(rawIdentifier)
+      ? users.find((u) => u.numericId === Number(rawIdentifier))
+      : users.find((u) => u.username === sanitizeUsername(rawIdentifier));
+
+    if (!user || !verifyPassword(password, user.passwordSalt, user.passwordHash)) {
+      res.status(401).json({ ok: false, error: 'نام کاربری یا رمز عبور اشتباه است.' });
+      return;
+    }
+    if (user.banned) {
+      res.status(403).json({
+        ok: false,
+        banned: true,
+        error: user.banReason
+          ? `حساب شما مسدود شده است: ${user.banReason}`
+          : 'حساب شما توسط مدیریت مسدود شده است.',
+      });
+      return;
+    }
+
+    user.lastLoginAt = Date.now();
+    user.updatedAt = Date.now();
+    persistUsers();
+    const token = createSessionToken(userSessions, { numericId: user.numericId });
+    res.json({ ok: true, token, user: publicUser(user) });
+  });
+
+  app.post('/api/auth/logout', (req, res) => {
+    const token = extractBearerToken(req);
+    if (token) userSessions.delete(hashToken(token));
+    res.json({ ok: true });
+  });
+
+  app.get('/api/auth/me', (req, res) => {
+    const user = getAuthenticatedUser(req);
+    if (!user) {
+      res.status(401).json({ ok: false, error: 'ابتدا وارد حساب خود شوید.' });
+      return;
+    }
+    if (user.banned) {
+      revokeUserSessions(user.numericId);
+      res.status(403).json({
+        ok: false,
+        banned: true,
+        error: user.banReason ? `حساب شما مسدود شده است: ${user.banReason}` : 'حساب شما مسدود شده است.',
+      });
+      return;
+    }
+    res.json({ ok: true, user: publicUser(user) });
+  });
+
+  app.post('/api/profile/update', (req, res) => {
+    const user = getAuthenticatedUser(req);
+    if (!user) {
+      res.status(401).json({ ok: false, error: 'ابتدا وارد حساب شوید.' });
+      return;
+    }
+    if (user.banned) {
+      res.status(403).json({ ok: false, banned: true, error: 'حساب شما مسدود است.' });
+      return;
+    }
+    const body = (req.body || {}) as Record<string, unknown>;
+    if (body.displayName !== undefined) {
+      user.displayName = sanitizePlayerName(body.displayName);
+    }
+    if (body.equippedArena && VALID_ARENAS.has(String(body.equippedArena))) {
+      user.equippedArena = String(body.equippedArena);
+    }
+    if (body.equippedSkin && VALID_SKINS.has(String(body.equippedSkin))) {
+      user.equippedSkin = String(body.equippedSkin);
+    }
+    if (body.equippedBall && VALID_BALLS.has(String(body.equippedBall))) {
+      user.equippedBall = String(body.equippedBall);
+    }
+    if (body.equippedTrail && VALID_TRAILS.has(String(body.equippedTrail))) {
+      user.equippedTrail = String(body.equippedTrail);
+    }
+    if (body.equippedGoalFx && VALID_GOAL_FX.has(String(body.equippedGoalFx))) {
+      user.equippedGoalFx = String(body.equippedGoalFx);
+    }
+    user.updatedAt = Date.now();
+    persistUsers();
+    res.json({ ok: true, user: publicUser(user) });
+  });
+
+  app.post('/api/profile/sync', (req, res) => {
+    const user = getAuthenticatedUser(req);
+    if (!user) {
+      res.status(401).json({ ok: false, error: 'ابتدا وارد حساب شوید.' });
+      return;
+    }
+    if (user.banned) {
+      res.status(403).json({ ok: false, banned: true, error: 'حساب شما مسدود است.' });
+      return;
+    }
+    const body = (req.body || {}) as Record<string, unknown>;
+    if (body.displayName !== undefined) user.displayName = sanitizePlayerName(body.displayName);
+    if (body.mmr !== undefined) {
+      const nextMmr = clampInt(body.mmr, 0, 5000);
+      user.mmr = Math.min(nextMmr, user.mmr + 120);
+    }
+    if (body.xp !== undefined) {
+      const nextXp = clampInt(body.xp, 0, 500000);
+      if (nextXp > user.xp) user.xp = Math.min(nextXp, user.xp + 500);
+    }
+    if (body.wins !== undefined) {
+      const w = clampInt(body.wins, 0, 20000);
+      user.wins = Math.max(user.wins, Math.min(w, user.wins + 10));
+    }
+    if (body.losses !== undefined) {
+      const l = clampInt(body.losses, 0, 20000);
+      user.losses = Math.max(user.losses, Math.min(l, user.losses + 10));
+    }
+    if (body.bestStreak !== undefined) {
+      user.bestStreak = Math.max(user.bestStreak, clampInt(body.bestStreak, 0, 500));
+    }
+    if (body.bestSurvivalRally !== undefined) {
+      user.bestSurvivalRally = Math.max(user.bestSurvivalRally, clampInt(body.bestSurvivalRally, 0, 1500));
+    }
+    if (body.fastestShotKmh !== undefined) {
+      user.fastestShotKmh = Math.max(user.fastestShotKmh, clampInt(body.fastestShotKmh, 0, 240));
+    }
+    if (body.totalGoals !== undefined) {
+      const tg = clampInt(body.totalGoals, 0, 200000);
+      user.totalGoals = Math.max(user.totalGoals, Math.min(tg, user.totalGoals + 30));
+    }
+    if (body.cupsWon !== undefined) {
+      const cw = clampInt(body.cupsWon, 0, 5000);
+      user.cupsWon = Math.max(user.cupsWon, Math.min(cw, user.cupsWon + 3));
+    }
+    if (body.coinsDelta !== undefined) {
+      const delta = clampInt(body.coinsDelta, -5000, 1200);
+      user.coins = Math.max(0, Math.min(9999999, user.coins + delta));
+    }
+    user.unlockedArenas = sanitizeStringArray(body.unlockedArenas, VALID_ARENAS, user.unlockedArenas);
+    user.unlockedSkins = sanitizeStringArray(body.unlockedSkins, VALID_SKINS, user.unlockedSkins);
+    user.unlockedBalls = sanitizeStringArray(body.unlockedBalls, VALID_BALLS, user.unlockedBalls);
+    user.unlockedTrails = sanitizeStringArray(body.unlockedTrails, VALID_TRAILS, user.unlockedTrails);
+    user.unlockedGoalFx = sanitizeStringArray(body.unlockedGoalFx, VALID_GOAL_FX, user.unlockedGoalFx);
+    if (body.equippedArena && VALID_ARENAS.has(String(body.equippedArena))) user.equippedArena = String(body.equippedArena);
+    if (body.equippedSkin && VALID_SKINS.has(String(body.equippedSkin))) user.equippedSkin = String(body.equippedSkin);
+    if (body.equippedBall && VALID_BALLS.has(String(body.equippedBall))) user.equippedBall = String(body.equippedBall);
+    if (body.equippedTrail && VALID_TRAILS.has(String(body.equippedTrail))) user.equippedTrail = String(body.equippedTrail);
+    if (body.equippedGoalFx && VALID_GOAL_FX.has(String(body.equippedGoalFx))) user.equippedGoalFx = String(body.equippedGoalFx);
+    if (body.upgrades && typeof body.upgrades === 'object') {
+      const up = body.upgrades as Record<string, unknown>;
+      user.upgrades = {
+        power: clampInt(up.power ?? user.upgrades.power, 1, 5),
+        speed: clampInt(up.speed ?? user.upgrades.speed, 1, 5),
+        charge: clampInt(up.charge ?? user.upgrades.charge, 1, 5),
+      };
+    }
+    user.updatedAt = Date.now();
+    persistUsers();
+    res.json({ ok: true, user: publicUser(user) });
+  });
+
+  app.post('/api/profile/change-password', (req, res) => {
+    const user = getAuthenticatedUser(req);
+    if (!user) {
+      res.status(401).json({ ok: false, error: 'ابتدا وارد حساب شوید.' });
+      return;
+    }
+    const body = (req.body || {}) as Record<string, unknown>;
+    const currentPassword = String(body.currentPassword || '');
+    const newPassword = String(body.newPassword || '');
+    if (!verifyPassword(currentPassword, user.passwordSalt, user.passwordHash)) {
+      res.status(403).json({ ok: false, error: 'رمز فعلی اشتباه است.' });
+      return;
+    }
+    if (newPassword.length < 4 || newPassword.length > 72) {
+      res.status(400).json({ ok: false, error: 'رمز جدید باید حداقل ۴ کاراکتر باشد.' });
+      return;
+    }
+    const { salt, hash } = hashPassword(newPassword);
+    user.passwordSalt = salt;
+    user.passwordHash = hash;
+    user.updatedAt = Date.now();
+    persistUsers();
+    res.json({ ok: true });
+  });
+
+  // ---------------- Support Tickets ----------------
+  app.get('/api/tickets/mine', (req, res) => {
+    const user = getAuthenticatedUser(req);
+    if (!user) {
+      res.status(401).json({ ok: false, error: 'برای مشاهده تیکت‌ها ابتدا وارد حساب شوید.' });
+      return;
+    }
+    const mine = tickets
+      .filter((t) => t.numericId === user.numericId)
+      .sort((a, b) => b.updatedAt - a.updatedAt);
+    res.json({ ok: true, tickets: mine });
+  });
+
+  app.post('/api/tickets', (req, res) => {
+    const ip = req.ip || req.socket.remoteAddress || 'unknown';
+    if (!checkRateLimit(ip, 10, 'ticket')) {
+      res.status(429).json({ ok: false, error: 'لطفاً قبل از ارسال تیکت جدید کمی صبر کنید.' });
+      return;
+    }
+    const user = getAuthenticatedUser(req);
+    if (!user) {
+      res.status(401).json({ ok: false, error: 'برای ارسال تیکت ابتدا در بخش پروفایل وارد حساب شوید.' });
+      return;
+    }
+    const body = (req.body || {}) as Record<string, unknown>;
+    const category = VALID_TICKET_CATEGORIES.has(String(body.category)) ? String(body.category) : 'bug';
+    const subject = sanitizeText(body.subject, 64);
+    const message = sanitizeText(body.message, 600);
+    if (subject.length < 2 || message.length < 4) {
+      res.status(400).json({ ok: false, error: 'موضوع و متن پیام تیکت را کامل بنویسید.' });
+      return;
+    }
+    const now = Date.now();
+    const ticket: SupportTicket = {
+      id: nextTicketId(),
+      numericId: user.numericId,
+      authorName: user.displayName,
+      category,
+      subject,
+      status: 'open',
+      messages: [{ sender: 'user', name: user.displayName, text: message, at: now }],
+      createdAt: now,
+      updatedAt: now,
+    };
+    tickets.push(ticket);
+    if (tickets.length > 1000) tickets = tickets.slice(-1000);
+    persistTickets();
+    res.status(201).json({ ok: true, ticket });
+  });
+
+  app.post('/api/tickets/:id/reply', (req, res) => {
+    const user = getAuthenticatedUser(req);
+    if (!user) {
+      res.status(401).json({ ok: false, error: 'ابتدا وارد حساب شوید.' });
+      return;
+    }
+    const tid = Number(req.params.id);
+    const ticket = tickets.find((t) => t.id === tid && t.numericId === user.numericId);
+    if (!ticket) {
+      res.status(404).json({ ok: false, error: 'تیکت پیدا نشد.' });
+      return;
+    }
+    const text = sanitizeText((req.body || {}).message, 600);
+    if (text.length < 2) {
+      res.status(400).json({ ok: false, error: 'متن پاسخ را بنویسید.' });
+      return;
+    }
+    const now = Date.now();
+    ticket.messages.push({ sender: 'user', name: user.displayName, text, at: now });
+    ticket.status = 'open';
+    ticket.updatedAt = now;
+    persistTickets();
+    res.json({ ok: true, ticket });
+  });
+
+  // ---------------- Admin Panel APIs ----------------
+  app.get('/api/admin/status', (_req, res) => {
+    const hasEnv = Boolean(getEnvAdminPassword());
+    res.json({
+      ok: true,
+      configured: hasEnv || Boolean(adminAuth),
+      source: hasEnv ? 'env' : adminAuth ? 'claimed' : 'none',
+    });
+  });
+
+  app.post('/api/admin/bootstrap', (req, res) => {
+    if (getEnvAdminPassword() || adminAuth) {
+      res.status(409).json({ ok: false, error: 'رمز مدیریت قبلاً تنظیم شده است.' });
+      return;
+    }
+    const password = String((req.body || {}).password || '');
+    if (password.length < 6 || password.length > 72) {
+      res.status(400).json({ ok: false, error: 'رمز مدیریت باید حداقل ۶ کاراکتر باشد.' });
+      return;
+    }
+    const { salt, hash } = hashPassword(password);
+    adminAuth = { salt, hash, claimedAt: Date.now() };
+    writeJsonAtomic(ADMIN_AUTH_FILE, adminAuth);
+    const token = createSessionToken(adminSessions);
+    res.status(201).json({ ok: true, token });
+  });
+
+  app.post('/api/admin/login', (req, res) => {
+    const ip = req.ip || req.socket.remoteAddress || 'unknown';
+    if (!checkRateLimit(ip, 10, 'admin-login')) {
+      res.status(429).json({ ok: false, error: 'تلاش بیش از حد. کمی صبر کنید.' });
+      return;
+    }
+    if (!getEnvAdminPassword() && !adminAuth) {
+      res.status(400).json({ ok: false, needsSetup: true, error: 'ابتدا رمز مدیریت را ثبت کنید.' });
+      return;
+    }
+    const password = String((req.body || {}).password || '');
+    if (!checkAdminPassword(password)) {
+      res.status(401).json({ ok: false, error: 'رمز مدیریت اشتباه است.' });
+      return;
+    }
+    const token = createSessionToken(adminSessions);
+    res.json({ ok: true, token });
+  });
+
+  app.post('/api/admin/logout', (req, res) => {
+    const token = extractBearerToken(req);
+    if (token) adminSessions.delete(hashToken(token));
+    res.json({ ok: true });
+  });
+
+  const requireAdmin: express.RequestHandler = (req, res, next) => {
+    if (!isAdminRequest(req)) {
+      res.status(401).json({ ok: false, error: 'دسترسی غیرمجاز. ابتدا وارد پنل مدیریت شوید.' });
+      return;
+    }
+    next();
+  };
+
+  app.get('/api/admin/overview', requireAdmin, (_req, res) => {
+    res.json({
+      ok: true,
+      stats: {
+        totalUsers: users.length,
+        bannedUsers: users.filter((u) => u.banned).length,
+        onlinePlayers: countOnlinePlayers(),
+        activeRooms: rooms.size,
+        openTickets: tickets.filter((t) => t.status === 'open').length,
+        totalTickets: tickets.length,
+        rankedPlayers: leaderboard.length,
+      },
+      appConfig,
+    });
+  });
+
+  app.get('/api/admin/users', requireAdmin, (req, res) => {
+    const q = String(req.query.q || '').trim().toLowerCase();
+    const list = users
+      .filter((u) => {
+        if (!q) return true;
+        return (
+          String(u.numericId).includes(q) ||
+          u.username.includes(q) ||
+          u.displayName.toLowerCase().includes(q)
+        );
+      })
+      .sort((a, b) => b.createdAt - a.createdAt)
+      .slice(0, 200)
+      .map(publicUser);
+    res.json({ ok: true, total: users.length, users: list });
+  });
+
+  app.post('/api/admin/users', requireAdmin, (req, res) => {
+    const body = (req.body || {}) as Record<string, unknown>;
+    const username = sanitizeUsername(body.username);
+    const displayName = sanitizePlayerName(body.displayName || username);
+    const password = String(body.password || '');
+    const coins = clampInt(body.coins ?? 320, 0, 9999999);
+    if (username.length < 3 || password.length < 4) {
+      res.status(400).json({ ok: false, error: 'نام کاربری (حداقل ۳) و رمز (حداقل ۴) معتبر وارد کنید.' });
+      return;
+    }
+    if (users.some((u) => u.username === username)) {
+      res.status(409).json({ ok: false, error: 'این نام کاربری تکراری است.' });
+      return;
+    }
+    const numericId = nextNumericUserId();
+    const { salt, hash } = hashPassword(password);
+    const now = Date.now();
+    const user: UserAccount = {
+      numericId,
+      playerId: `usr_${numericId}`,
+      username,
+      displayName,
+      passwordSalt: salt,
+      passwordHash: hash,
+      coins,
+      xp: 0,
+      mmr: 1000,
+      wins: 0,
+      losses: 0,
+      bestStreak: 0,
+      bestSurvivalRally: 0,
+      fastestShotKmh: 0,
+      totalGoals: 0,
+      cupsWon: 0,
+      equippedArena: 'desert',
+      equippedSkin: 'striker',
+      equippedBall: 'solar',
+      equippedTrail: 'solar',
+      equippedGoalFx: 'volcano',
+      unlockedArenas: ['desert'],
+      unlockedSkins: ['striker'],
+      unlockedBalls: ['solar'],
+      unlockedTrails: ['solar'],
+      unlockedGoalFx: ['volcano'],
+      upgrades: { power: 1, speed: 1, charge: 1 },
+      banned: false,
+      banReason: '',
+      createdAt: now,
+      lastLoginAt: now,
+      updatedAt: now,
+    };
+    users.push(user);
+    persistUsers();
+    res.status(201).json({ ok: true, user: publicUser(user) });
+  });
+
+  app.patch('/api/admin/users/:numericId', requireAdmin, (req, res) => {
+    const id = Number(req.params.numericId);
+    const user = users.find((u) => u.numericId === id);
+    if (!user) {
+      res.status(404).json({ ok: false, error: 'کاربر پیدا نشد.' });
+      return;
+    }
+    const body = (req.body || {}) as Record<string, unknown>;
+    if (body.displayName !== undefined) user.displayName = sanitizePlayerName(body.displayName);
+    if (body.coins !== undefined) user.coins = clampInt(body.coins, 0, 9999999);
+    if (body.coinsDelta !== undefined) {
+      user.coins = Math.max(0, Math.min(9999999, user.coins + clampInt(body.coinsDelta, -9999999, 9999999)));
+    }
+    if (body.mmr !== undefined) user.mmr = clampInt(body.mmr, 0, 5000);
+    if (body.xp !== undefined) user.xp = clampInt(body.xp, 0, 500000);
+    if (body.banned !== undefined) {
+      user.banned = Boolean(body.banned);
+      user.banReason = user.banned ? sanitizeText(body.banReason, 160) : '';
+      if (user.banned) revokeUserSessions(user.numericId);
+    }
+    if (typeof body.newPassword === 'string' && body.newPassword.length > 0) {
+      if (body.newPassword.length < 4 || body.newPassword.length > 72) {
+        res.status(400).json({ ok: false, error: 'رمز جدید باید حداقل ۴ کاراکتر باشد.' });
+        return;
+      }
+      const { salt, hash } = hashPassword(body.newPassword);
+      user.passwordSalt = salt;
+      user.passwordHash = hash;
+      revokeUserSessions(user.numericId);
+    }
+    user.updatedAt = Date.now();
+    persistUsers();
+    res.json({ ok: true, user: publicUser(user) });
+  });
+
+  app.delete('/api/admin/users/:numericId', requireAdmin, (req, res) => {
+    const id = Number(req.params.numericId);
+    const idx = users.findIndex((u) => u.numericId === id);
+    if (idx < 0) {
+      res.status(404).json({ ok: false, error: 'کاربر پیدا نشد.' });
+      return;
+    }
+    users.splice(idx, 1);
+    revokeUserSessions(id);
+    persistUsers();
+    res.json({ ok: true });
+  });
+
+  app.get('/api/admin/tickets', requireAdmin, (req, res) => {
+    const status = String(req.query.status || '').trim();
+    const list = tickets
+      .filter((t) => (!status || status === 'all' ? true : t.status === status))
+      .sort((a, b) => b.updatedAt - a.updatedAt)
+      .slice(0, 200);
+    res.json({ ok: true, tickets: list });
+  });
+
+  app.post('/api/admin/tickets/:id/reply', requireAdmin, (req, res) => {
+    const tid = Number(req.params.id);
+    const ticket = tickets.find((t) => t.id === tid);
+    if (!ticket) {
+      res.status(404).json({ ok: false, error: 'تیکت پیدا نشد.' });
+      return;
+    }
+    const body = (req.body || {}) as Record<string, unknown>;
+    const text = sanitizeText(body.message, 600);
+    const nextStatus = body.status === 'closed' || body.status === 'open' || body.status === 'answered'
+      ? body.status
+      : 'answered';
+    const now = Date.now();
+    if (text) {
+      ticket.messages.push({ sender: 'admin', name: 'پشتیبانی آتش‌میدان', text, at: now });
+    }
+    ticket.status = nextStatus;
+    ticket.updatedAt = now;
+    persistTickets();
+    res.json({ ok: true, ticket });
+  });
+
+  app.put('/api/admin/app-config', requireAdmin, (req, res) => {
+    const body = (req.body || {}) as Record<string, unknown>;
+    appConfig = {
+      latestVersionCode: clampInt(body.latestVersionCode ?? appConfig.latestVersionCode, 1, 9999),
+      latestVersionName: sanitizeText(body.latestVersionName ?? appConfig.latestVersionName, 20) || '1.0.0',
+      minVersionCode: clampInt(body.minVersionCode ?? appConfig.minVersionCode, 1, 9999),
+      forceUpdate: body.forceUpdate !== undefined ? Boolean(body.forceUpdate) : appConfig.forceUpdate,
+      updateTitle: sanitizeText(body.updateTitle ?? appConfig.updateTitle, 80) || DEFAULT_APP_CONFIG.updateTitle,
+      updateMessage: sanitizeText(body.updateMessage ?? appConfig.updateMessage, 280) || DEFAULT_APP_CONFIG.updateMessage,
+      updateUrl: safeHttpUrl(body.updateUrl ?? appConfig.updateUrl) || DEFAULT_APP_CONFIG.updateUrl,
+      maintenanceMode: body.maintenanceMode !== undefined ? Boolean(body.maintenanceMode) : appConfig.maintenanceMode,
+      maintenanceMessage: sanitizeText(body.maintenanceMessage ?? appConfig.maintenanceMessage, 240) || DEFAULT_APP_CONFIG.maintenanceMessage,
+      updatedAt: Date.now(),
+    };
+    persistAppConfig();
+    res.json({ ok: true, appConfig });
   });
 
   app.get('/api/vps-bundle', (_req, res) => {
@@ -1348,6 +2290,13 @@ async function bootstrap() {
 
       if (type === 'room:create') {
         detachSocketFromRoom(ws, true);
+        if (typeof msg.numericId === 'number') {
+          const acc = users.find((u) => u.numericId === msg.numericId);
+          if (acc?.banned) {
+            sendJson(ws, { type: 'room:error', message: acc.banReason ? `حساب شما مسدود است: ${acc.banReason}` : 'حساب شما مسدود است.' });
+            return;
+          }
+        }
         const arenaId = String(msg.arenaId || 'desert');
         const targetScore = Number(msg.targetScore || 5);
         const isPublic = msg.isPublic !== false;
@@ -1380,6 +2329,13 @@ async function bootstrap() {
 
       if (type === 'room:join') {
         detachSocketFromRoom(ws, true);
+        if (typeof msg.numericId === 'number') {
+          const acc = users.find((u) => u.numericId === msg.numericId);
+          if (acc?.banned) {
+            sendJson(ws, { type: 'room:error', message: acc.banReason ? `حساب شما مسدود است: ${acc.banReason}` : 'حساب شما مسدود است.' });
+            return;
+          }
+        }
         const code = String(msg.code || '').toUpperCase().trim();
         const room = rooms.get(code);
         if (!room || !room.players.p1?.connected) {
@@ -1491,9 +2447,9 @@ async function bootstrap() {
     app.get('/', (_req, res) => {
       res.json({
         ok: true,
-        service: 'solar-striker-server',
+        service: 'atashmeydan-server',
         mode: 'api-only',
-        endpoints: ['/api/health', '/api/config', '/api/leaderboard', '/api/leaderboard/submit', '/api/rooms', '/ws'],
+        endpoints: ['/api/health', '/api/app-status', '/api/config', '/api/auth/login', '/api/auth/register', '/api/tickets', '/api/leaderboard', '/api/rooms', '/ws'],
       });
     });
   }

@@ -5,6 +5,7 @@
 
 import React, { useEffect, useRef, useState } from 'react';
 import {
+  AlertTriangle,
   Camera,
   Check,
   Clock,
@@ -12,13 +13,13 @@ import {
   Copy,
   Crosshair,
   Crown,
-  Download,
   Flame,
   Gift,
   Globe,
   Heart,
   Home,
   Info,
+  LifeBuoy,
   LogOut,
   Mail,
   Pause,
@@ -36,16 +37,29 @@ import {
   Volume2,
   VolumeX,
   Wifi,
+  Wrench,
   X,
   Zap,
 } from 'lucide-react';
+import { AdminModal } from './components/AdminModal';
 import { LeaderboardModal } from './components/LeaderboardModal';
 import { MultiplayerModal } from './components/MultiplayerModal';
+import { ProfileModal } from './components/ProfileModal';
 import { RewardsModal } from './components/RewardsModal';
 import { ShopModal, ShopTab } from './components/ShopModal';
+import { SupportModal } from './components/SupportModal';
 import { SolarStrikerEngine } from './game/engine';
-import { ArenaNetClient, NetLobbyState, NetRole, OpenRoomInfo } from './game/netClient';
 import {
+  AccountUser,
+  ArenaNetClient,
+  fetchAppStatus,
+  NetLobbyState,
+  NetRole,
+  OpenRoomInfo,
+  RemoteAppStatus,
+} from './game/netClient';
+import {
+  APP_VERSION_CODE,
   BATTLE_PASS_TIERS,
   CREATOR_INFO,
   CUP_ROUND_NAMES,
@@ -55,13 +69,24 @@ import {
   getLeagueInfo,
   getLevelInfo,
   getTodayKey,
+  IS_ADMIN_BUILD,
   loadSavedStats,
   MISSIONS,
   POWERUP_META,
   SHOP_ARENAS,
   SHOP_SKINS,
 } from './game/types';
-import { usePWAInstall } from './hooks/usePWAInstall';
+
+function safeExternalUrl(raw?: string): string | null {
+  if (!raw) return null;
+  try {
+    const parsed = new URL(raw);
+    if (parsed.protocol === 'https:' || parsed.protocol === 'http:') return parsed.toString();
+    return null;
+  } catch {
+    return null;
+  }
+}
 
 const QUICK_EMOTES = ['آفرین!', 'چه شوتی!', 'ایول!', 'آماده‌ای؟'];
 
@@ -144,9 +169,13 @@ export default function App() {
   const [showRewards, setShowRewards] = useState(false);
   const [showLeaderboard, setShowLeaderboard] = useState(false);
   const [leaderboardView, setLeaderboardView] = useState<'board' | 'server'>('board');
+  const [showProfile, setShowProfile] = useState(false);
+  const [showSupport, setShowSupport] = useState(false);
+  const [showAdmin, setShowAdmin] = useState(false);
+  const [account, setAccount] = useState<AccountUser | null>(null);
+  const [remoteStatus, setRemoteStatus] = useState<RemoteAppStatus | null>(null);
   const [shopTab, setShopTab] = useState<ShopTab>('skins');
   const [showCredits, setShowCredits] = useState(false);
-  const [showInstallHelp, setShowInstallHelp] = useState(false);
   const [copiedEmail, setCopiedEmail] = useState(false);
   const [shopFeedback, setShopFeedback] = useState<string | null>(null);
   const [isPortraitMobile, setIsPortraitMobile] = useState(false);
@@ -162,6 +191,16 @@ export default function App() {
     return () => {
       window.removeEventListener('resize', checkOrientation);
       window.removeEventListener('orientationchange', checkOrientation);
+    };
+  }, []);
+
+  useEffect(() => {
+    let active = true;
+    void fetchAppStatus().then((status) => {
+      if (active && status) setRemoteStatus(status);
+    });
+    return () => {
+      active = false;
     };
   }, []);
 
@@ -186,8 +225,6 @@ export default function App() {
   useEffect(() => {
     netRoleRef.current = netRole;
   }, [netRole]);
-
-  const { isInstallable, isInstalled, isIOS, install } = usePWAInstall();
 
   useEffect(() => {
     const el = mountRef.current;
@@ -283,12 +320,15 @@ export default function App() {
       if (e.code === 'Escape' && showMissions) setShowMissions(false);
       if (e.code === 'Escape' && showRewards) setShowRewards(false);
       if (e.code === 'Escape' && showLeaderboard) setShowLeaderboard(false);
+      if (e.code === 'Escape' && showProfile) setShowProfile(false);
+      if (e.code === 'Escape' && showSupport) setShowSupport(false);
+      if (e.code === 'Escape' && showAdmin) setShowAdmin(false);
       if (e.code === 'Escape' && showMulti && !netLobbyRef.current) setShowMulti(false);
       if (e.code === 'Escape' && showCredits) setShowCredits(false);
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [showShop, showMissions, showRewards, showLeaderboard, showMulti, showCredits]);
+  }, [showShop, showMissions, showRewards, showLeaderboard, showProfile, showSupport, showAdmin, showMulti, showCredits]);
 
   const handleLeaveOnline = () => {
     netClientRef.current?.leaveRoom();
@@ -315,14 +355,6 @@ export default function App() {
     }
     setCopiedEmail(true);
     window.setTimeout(() => setCopiedEmail(false), 2200);
-  };
-
-  const handleInstallClick = async () => {
-    if (isInstallable) {
-      await install();
-    } else {
-      setShowInstallHelp(true);
-    }
   };
 
   const renderPowerIcon = (type: string) => {
@@ -363,6 +395,15 @@ export default function App() {
   const myCurveTimer = isGuest ? snap.p2CurveTimer : snap.p1CurveTimer;
   const myWon = snap.winner === (isGuest ? 'p2' : 'p1');
   const streakMult = Math.min(2.5, 1 + Math.max(0, snap.stats.streak - 1) * 0.25);
+  const needsForceUpdate = Boolean(
+    !IS_ADMIN_BUILD &&
+      remoteStatus?.forceUpdate &&
+      APP_VERSION_CODE < (remoteStatus.minVersionCode || 1),
+  );
+  const isMaintenance = Boolean(!IS_ADMIN_BUILD && remoteStatus?.maintenanceMode);
+  const safeUpdateUrl = safeExternalUrl(remoteStatus?.updateUrl);
+  const anyModalOpen =
+    showShop || showMissions || showMulti || showRewards || showLeaderboard || showProfile || showSupport || showAdmin;
 
   return (
     <div className="relative w-screen h-dvh overflow-hidden bg-[#0b0912] text-zinc-100">
@@ -475,7 +516,7 @@ export default function App() {
               )}
               <span className="text-[9px] sm:text-[10px] text-zinc-400 tabular-nums whitespace-nowrap mt-0.5">
                 {snap.rallyCount >= 3 ? `×${snap.rallyCount} · ` : ''}
-                {snap.ballSpeedKmh} km/h
+                {snap.ballSpeedKmh} ک/س
               </span>
             </div>
 
@@ -713,7 +754,7 @@ export default function App() {
               </div>
             </div>
 
-            <div className="text-xl sm:text-2xl font-black text-amber-400">VS</div>
+            <div className="text-base sm:text-lg font-black text-amber-400">در برابر</div>
 
             <div className="flex items-center gap-2.5 text-left">
               <div>
@@ -818,48 +859,52 @@ export default function App() {
 
 
       {/* Main Title Overlay — Mobile Landscape Console Layout */}
-      {snap.phase === 'menu' && !showShop && !showMissions && !showMulti && !showRewards && !showLeaderboard && (
+      {snap.phase === 'menu' && !anyModalOpen && (
         <div className="fixed inset-0 z-30 flex flex-col justify-between pointer-events-none">
-          {/* Symmetrical 3-Zone Console Top Bar */}
+          {/* Symmetrical 3-Zone Top Bar */}
           <div
             className="flex items-center justify-between gap-2 px-3 sm:px-5 pb-1"
             style={{ paddingTop: 'max(0.55rem, env(safe-area-inset-top))' }}
           >
-            {/* Start Zone: Player Rank, Level & Coins */}
+            {/* Start Zone: Clickable Profile Pill (Name / Numeric ID / League / Coins) */}
             <div className="pointer-events-auto flex items-center gap-1.5 shrink-0">
-              <div
-                className="flex items-center gap-2 min-h-[40px] px-3 rounded-2xl border shadow-lg shrink-0"
+              <button
+                type="button"
+                onClick={() => setShowProfile(true)}
+                className="flex items-center gap-2 min-h-[42px] px-3 rounded-2xl border shadow-lg shrink-0 cursor-pointer hover:brightness-110 transition-all"
                 style={{
-                  backgroundColor: 'rgba(8, 12, 22, 0.9)',
-                  borderColor: leagueInfo.tier.border,
+                  backgroundColor: 'rgba(8, 12, 22, 0.92)',
+                  borderColor: account ? 'rgba(45, 212, 191, 0.65)' : leagueInfo.tier.border,
                 }}
               >
-                <span
-                  className="text-[11px] font-black whitespace-nowrap"
-                  style={{ color: leagueInfo.tier.color }}
-                >
-                  {leagueInfo.tier.name}
-                </span>
-                <span className="hidden sm:inline text-[10px] text-zinc-400 tabular-nums whitespace-nowrap">
-                  {snap.stats.mmr} · Lv.{levelInfo.level}
-                </span>
-                <span className="w-px h-4 bg-white/15" aria-hidden="true" />
+                <div className="w-7 h-7 rounded-xl bg-teal-400/20 border border-teal-400/45 flex items-center justify-center text-teal-300 shrink-0">
+                  <User className="w-4 h-4" />
+                </div>
+                <div className="text-right leading-tight max-w-[110px]">
+                  <div className="text-[11px] font-black text-white truncate">
+                    {account?.displayName || snap.stats.playerName}
+                  </div>
+                  <div className="text-[9px] font-bold text-teal-300 tabular-nums truncate">
+                    {account ? `شناسه ${account.numericId}` : 'ورود / ثبت‌نام'}
+                  </div>
+                </div>
+                <span className="w-px h-5 bg-white/15" aria-hidden="true" />
                 <span className="inline-flex items-center gap-1 text-xs font-black text-amber-300 tabular-nums">
                   <Coins className="w-3.5 h-3.5 text-amber-400" />
                   {snap.stats.coins}
                 </span>
-              </div>
+              </button>
             </div>
 
             {/* Center Zone: Unified Navigation Dock */}
             <div
-              className="pointer-events-auto flex items-center gap-1 p-1 rounded-2xl border border-white/15 shadow-xl overflow-x-auto"
-              style={{ backgroundColor: 'rgba(10, 12, 22, 0.88)' }}
+              className="pointer-events-auto flex items-center gap-0.5 sm:gap-1 p-1 rounded-2xl border border-white/15 shadow-xl overflow-x-auto"
+              style={{ backgroundColor: 'rgba(10, 12, 22, 0.9)' }}
             >
               <button
                 type="button"
                 onClick={() => setShowShop(true)}
-                className="inline-flex items-center gap-1.5 min-h-[34px] px-3 rounded-xl text-xs font-black text-amber-300 hover:bg-amber-400/18 cursor-pointer whitespace-nowrap shrink-0 transition-colors"
+                className="inline-flex items-center gap-1 min-h-[34px] px-2.5 sm:px-3 rounded-xl text-[11px] sm:text-xs font-black text-amber-300 hover:bg-amber-400/18 cursor-pointer whitespace-nowrap shrink-0 transition-colors"
               >
                 <ShoppingBag className="w-3.5 h-3.5" />
                 <span>فروشگاه</span>
@@ -868,12 +913,12 @@ export default function App() {
               <button
                 type="button"
                 onClick={() => setShowRewards(true)}
-                className="relative inline-flex items-center gap-1.5 min-h-[34px] px-3 rounded-xl text-xs font-black text-fuchsia-200 hover:bg-fuchsia-500/20 cursor-pointer whitespace-nowrap shrink-0 transition-colors"
+                className="relative inline-flex items-center gap-1 min-h-[34px] px-2.5 sm:px-3 rounded-xl text-[11px] sm:text-xs font-black text-fuchsia-200 hover:bg-fuchsia-500/20 cursor-pointer whitespace-nowrap shrink-0 transition-colors"
               >
                 <Gift className="w-3.5 h-3.5 text-fuchsia-300" />
                 <span>جوایز</span>
                 {hasDailyOrSpin && (
-                  <span className="absolute top-1 left-1 w-2 h-2 rounded-full bg-rose-500 border border-white animate-pulse" />
+                  <span className="absolute top-1 left-1 w-2 h-2 rounded-full bg-rose-500 border border-white" />
                 )}
               </button>
 
@@ -883,16 +928,16 @@ export default function App() {
                   setLeaderboardView('board');
                   setShowLeaderboard(true);
                 }}
-                className="inline-flex items-center gap-1.5 min-h-[34px] px-3 rounded-xl text-xs font-black text-cyan-200 hover:bg-cyan-500/20 cursor-pointer whitespace-nowrap shrink-0 transition-colors"
+                className="inline-flex items-center gap-1 min-h-[34px] px-2.5 sm:px-3 rounded-xl text-[11px] sm:text-xs font-black text-cyan-200 hover:bg-cyan-500/20 cursor-pointer whitespace-nowrap shrink-0 transition-colors"
               >
                 <Trophy className="w-3.5 h-3.5 text-amber-300" />
-                <span>لیدربورد</span>
+                <span>رده‌بندی</span>
               </button>
 
               <button
                 type="button"
                 onClick={() => setShowMissions(true)}
-                className="relative inline-flex items-center gap-1.5 min-h-[34px] px-3 rounded-xl text-xs font-black text-zinc-200 hover:bg-white/12 cursor-pointer whitespace-nowrap shrink-0 transition-colors"
+                className="relative inline-flex items-center gap-1 min-h-[34px] px-2.5 sm:px-3 rounded-xl text-[11px] sm:text-xs font-black text-zinc-200 hover:bg-white/12 cursor-pointer whitespace-nowrap shrink-0 transition-colors"
               >
                 <Target className="w-3.5 h-3.5 text-cyan-400" />
                 <span>مأموریت</span>
@@ -902,15 +947,35 @@ export default function App() {
                   </span>
                 )}
               </button>
+
+              <button
+                type="button"
+                onClick={() => setShowSupport(true)}
+                className="inline-flex items-center gap-1 min-h-[34px] px-2.5 sm:px-3 rounded-xl text-[11px] sm:text-xs font-black text-teal-200 hover:bg-teal-500/20 cursor-pointer whitespace-nowrap shrink-0 transition-colors"
+              >
+                <LifeBuoy className="w-3.5 h-3.5 text-teal-300" />
+                <span>پشتیبانی</span>
+              </button>
             </div>
 
-            {/* End Zone: Compact Audio, APK & Creator Info Icons */}
+            {/* End Zone: Compact Audio, Creator Info & Admin-Only Panel Button */}
             <div className="pointer-events-auto flex items-center gap-1.5 shrink-0">
+              {IS_ADMIN_BUILD && (
+                <button
+                  type="button"
+                  onClick={() => setShowAdmin(true)}
+                  className="inline-flex items-center gap-1.5 min-h-[40px] px-3 rounded-2xl border border-rose-400/55 bg-rose-500/20 text-xs font-black text-rose-200 hover:bg-rose-500/30 cursor-pointer whitespace-nowrap"
+                >
+                  <Shield className="w-4 h-4 text-rose-300" />
+                  <span className="hidden sm:inline">مدیریت</span>
+                </button>
+              )}
+
               <button
                 type="button"
                 onClick={() => engineRef.current?.cycleAudioMode()}
                 className="w-10 h-10 inline-flex items-center justify-center rounded-2xl border border-white/15 text-zinc-200 hover:bg-white/10 hover:text-white cursor-pointer"
-                style={{ backgroundColor: 'rgba(10, 12, 18, 0.88)' }}
+                style={{ backgroundColor: 'rgba(10, 12, 18, 0.9)' }}
                 aria-label="تغییر صدا"
               >
                 {snap.audioMode !== 'mute' ? (
@@ -920,23 +985,11 @@ export default function App() {
                 )}
               </button>
 
-              {!isInstalled && (
-                <button
-                  type="button"
-                  onClick={handleInstallClick}
-                  className="inline-flex items-center gap-1.5 min-h-[40px] px-3 rounded-2xl border border-cyan-400/40 text-xs font-black text-cyan-300 hover:bg-cyan-400/15 hover:text-white cursor-pointer whitespace-nowrap"
-                  style={{ backgroundColor: 'rgba(8, 20, 30, 0.88)' }}
-                >
-                  <Download className="w-4 h-4" />
-                  <span className="hidden md:inline">{isIOS ? 'نصب' : 'APK'}</span>
-                </button>
-              )}
-
               <button
                 type="button"
                 onClick={() => setShowCredits(true)}
                 className="w-10 h-10 inline-flex items-center justify-center rounded-2xl border border-white/15 text-zinc-300 hover:bg-white/10 hover:text-amber-300 cursor-pointer"
-                style={{ backgroundColor: 'rgba(10, 12, 18, 0.88)' }}
+                style={{ backgroundColor: 'rgba(10, 12, 18, 0.9)' }}
                 aria-label="سازنده بازی"
               >
                 <Info className="w-4 h-4" />
@@ -960,8 +1013,11 @@ export default function App() {
                     className="text-2xl sm:text-4xl font-black text-white tracking-tight leading-none mt-0.5"
                     style={{ textShadow: '0 4px 20px rgba(0, 0, 0, 0.88)' }}
                   >
-                    آرنا توپ‌های آتشین
+                    آتش‌میدان
                   </h1>
+                  <p className="text-[10px] sm:text-xs font-bold text-teal-200/90 mt-0.5">
+                    نبرد توپ‌های آتشین · لیگ {leagueInfo.tier.name}
+                  </p>
                 </div>
 
                 {liveRooms.length > 0 && (
@@ -971,7 +1027,7 @@ export default function App() {
                       setNetStatus(null);
                       setShowMulti(true);
                     }}
-                    className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-emerald-500/20 border border-emerald-400/50 text-[11px] font-black text-emerald-300 cursor-pointer animate-pulse"
+                    className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-emerald-500/20 border border-emerald-400/50 text-[11px] font-black text-emerald-300 cursor-pointer"
                   >
                     <span className="w-2 h-2 rounded-full bg-emerald-400" />
                     <span className="tabular-nums">{liveRooms.length} اتاق عمومی باز</span>
@@ -1176,7 +1232,7 @@ export default function App() {
         />
       )}
 
-      {/* Global Self-Hosted Leaderboard & Iran VPS Configuration Modal */}
+      {/* Global Self-Hosted Leaderboard Modal */}
       {showLeaderboard && (
         <LeaderboardModal
           snap={snap}
@@ -1184,6 +1240,38 @@ export default function App() {
           initialView={leaderboardView}
           onClose={() => setShowLeaderboard(false)}
         />
+      )}
+
+      {/* Account Profile Modal */}
+      {showProfile && (
+        <ProfileModal
+          snap={snap}
+          account={account}
+          engine={engineRef.current}
+          onAccountChange={setAccount}
+          onOpenSupport={() => {
+            setShowProfile(false);
+            setShowSupport(true);
+          }}
+          onClose={() => setShowProfile(false)}
+        />
+      )}
+
+      {/* In-Game Support / Ticket Modal */}
+      {showSupport && (
+        <SupportModal
+          account={account}
+          onOpenProfile={() => {
+            setShowSupport(false);
+            setShowProfile(true);
+          }}
+          onClose={() => setShowSupport(false)}
+        />
+      )}
+
+      {/* Creator-Only Admin Modal (Compiled out of public Myket APK) */}
+      {IS_ADMIN_BUILD && showAdmin && (
+        <AdminModal onClose={() => setShowAdmin(false)} />
       )}
 
       {/* MISSIONS & CAREER STATS MODAL */}
@@ -1260,7 +1348,7 @@ export default function App() {
                         <div className="flex items-center gap-2">
                           <span className="text-xs sm:text-sm font-bold text-white truncate">{m.title}</span>
                           <span className="text-[10px] font-bold text-amber-300 shrink-0 tabular-nums">
-                            +{m.reward} سکه · +{m.xp} XP
+                            +{m.reward} سکه · +{m.xp} تجربه
                           </span>
                         </div>
                         <div className="mt-2 flex items-center gap-2">
@@ -1430,7 +1518,7 @@ export default function App() {
               {snap.lastMatchXp > 0 && (
                 <div className="inline-flex items-center gap-1 px-3 py-1 rounded-full bg-cyan-400/15 border border-cyan-400/35 text-xs font-bold text-cyan-300">
                   <Sparkles className="w-3.5 h-3.5" />
-                  <span className="tabular-nums">+{snap.lastMatchXp} XP</span>
+                  <span className="tabular-nums">+{snap.lastMatchXp} تجربه</span>
                 </div>
               )}
               {snap.lastMatchMmrDelta !== 0 && (
@@ -1456,7 +1544,7 @@ export default function App() {
             </div>
 
             <div className="mt-3 flex items-center justify-center gap-4 text-xs text-zinc-400">
-              <span className="tabular-nums">تندترین شوت: {snap.matchFastestKmh} km/h</span>
+              <span className="tabular-nums">تندترین شوت: {snap.matchFastestKmh} ک/س</span>
               {(snap.mode === '1p' || snap.mode === 'cup' || isOnline) && (
                 <>
                   <span aria-hidden="true">·</span>
@@ -1473,7 +1561,7 @@ export default function App() {
                   className="w-full inline-flex items-center justify-center gap-2 py-3 rounded-xl bg-emerald-400 hover:bg-emerald-300 text-zinc-950 text-sm font-black cursor-pointer"
                 >
                   <RotateCcw className="w-4 h-4" />
-                  <span>بازی دوباره (Rematch)</span>
+                  <span>بازی دوباره</span>
                 </button>
               ) : snap.mode === 'cup' && snap.winner === 'p1' && !snap.cupCompleted ? (
                 <button
@@ -1519,45 +1607,6 @@ export default function App() {
         </div>
       )}
 
-      {/* Install on Phone Guidance Modal */}
-      {showInstallHelp && (
-        <div
-          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/72"
-          onClick={() => setShowInstallHelp(false)}
-        >
-          <div
-            className="relative w-full max-w-sm rounded-2xl border border-white/15 p-6 shadow-2xl text-right"
-            style={{ backgroundColor: 'rgba(13, 15, 24, 0.98)' }}
-            onClick={(e) => e.stopPropagation()}
-          >
-            <button
-              type="button"
-              onClick={() => setShowInstallHelp(false)}
-              aria-label="بستن"
-              className="absolute top-3.5 left-3.5 w-8 h-8 flex items-center justify-center rounded-lg text-zinc-400 hover:text-white cursor-pointer"
-            >
-              <X className="w-4 h-4" />
-            </button>
-            <h3 className="text-lg font-extrabold text-white">نصب روی گوشی</h3>
-            <p className="mt-2 text-xs leading-6 text-zinc-300">
-              بازی آفلاین آماده نصب است. هم می‌توانی همین الان به‌صورت اپلیکیشن نصب کنی، هم با انتقال به GitHub فایل APK بسازی:
-            </p>
-            <div className="mt-4 space-y-2.5 text-xs text-zinc-300 bg-black/45 p-3.5 rounded-xl border border-white/10">
-              <p><strong className="text-cyan-300">اندروید (Chrome):</strong> منوی سه‌نقطه → <strong>Add to Home screen</strong></p>
-              <p><strong className="text-amber-300">آیفون (Safari):</strong> دکمه <strong>Share</strong> → <strong>Add to Home Screen</strong></p>
-              <p><strong className="text-emerald-300">فایل APK با GitHub:</strong> از دکمه GitHub پروژه را ذخیره کن و از تب <strong>Actions</strong> فایل آماده را دانلود کن.</p>
-            </div>
-            <button
-              type="button"
-              onClick={() => setShowInstallHelp(false)}
-              className="mt-4 w-full py-2.5 rounded-xl bg-amber-400 text-zinc-950 text-sm font-bold cursor-pointer"
-            >
-              بستن
-            </button>
-          </div>
-        </div>
-      )}
-
       {/* Creator Credits Modal */}
       {showCredits && (
         <div
@@ -1582,7 +1631,7 @@ export default function App() {
               <Flame className="w-6 h-6 text-amber-400" />
             </div>
             <h3 className="text-xl font-extrabold text-white">سازنده بازی</h3>
-            <p className="mt-1 text-xs text-zinc-400">آرنا توپ‌های آتشین — نسخه ۳ استادیوم</p>
+            <p className="mt-1 text-xs text-zinc-400">آتش‌میدان — نبرد توپ‌های آتشین</p>
 
             <div className="mt-5 p-4 rounded-xl bg-black/45 border border-white/10 text-right space-y-3">
               <div>
@@ -1626,19 +1675,79 @@ export default function App() {
           </div>
         </div>
       )}
+
+      {/* Force Update Blocking Overlay */}
+      {needsForceUpdate && (
+        <div
+          className="fixed inset-0 z-[95] flex items-center justify-center p-5 text-center"
+          style={{ backgroundColor: 'rgba(6, 8, 16, 0.98)' }}
+        >
+          <div className="w-full max-w-sm p-6 rounded-3xl border border-amber-400/50 bg-[#0d1120] space-y-4 shadow-2xl">
+            <div className="w-16 h-16 rounded-2xl bg-amber-400/15 border border-amber-400/45 flex items-center justify-center mx-auto">
+              <AlertTriangle className="w-8 h-8 text-amber-400" />
+            </div>
+            <div className="space-y-1.5">
+              <h2 className="text-xl font-black text-white">
+                {remoteStatus?.updateTitle || 'به‌روزرسانی اجباری آتش‌میدان'}
+              </h2>
+              <p className="text-xs leading-6 text-zinc-300">
+                {remoteStatus?.updateMessage ||
+                  'برای ادامه بازی و دسترسی به سرور آنلاین، لطفاً آخرین نسخه را از مایکت دریافت کنید.'}
+              </p>
+              {remoteStatus?.latestVersionName && (
+                <p className="text-[11px] font-bold text-amber-300 tabular-nums">
+                  نسخه جدید: {remoteStatus.latestVersionName}
+                </p>
+              )}
+            </div>
+            {safeUpdateUrl && (
+              <a
+                href={safeUpdateUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="block w-full py-3 rounded-2xl bg-gradient-to-l from-amber-300 to-orange-400 text-zinc-950 text-sm font-black"
+              >
+                دریافت نسخه جدید از مایکت
+              </a>
+            )}
+          </div>
+        </div>
+      )}
+
+      {/* Maintenance Mode Blocking Overlay */}
+      {!needsForceUpdate && isMaintenance && (
+        <div
+          className="fixed inset-0 z-[94] flex items-center justify-center p-5 text-center"
+          style={{ backgroundColor: 'rgba(6, 8, 16, 0.98)' }}
+        >
+          <div className="w-full max-w-sm p-6 rounded-3xl border border-rose-400/50 bg-[#120d1a] space-y-4 shadow-2xl">
+            <div className="w-16 h-16 rounded-2xl bg-rose-500/15 border border-rose-400/45 flex items-center justify-center mx-auto">
+              <Wrench className="w-8 h-8 text-rose-400" />
+            </div>
+            <div className="space-y-1.5">
+              <h2 className="text-xl font-black text-white">سرور در حال به‌روزرسانی است</h2>
+              <p className="text-xs leading-6 text-zinc-300">
+                {remoteStatus?.maintenanceMessage ||
+                  'برای بهبود کیفیت و سرعت بازی، سرور به‌صورت موقت در حال ارتقا است. لطفاً کمی بعد دوباره تلاش کنید.'}
+              </p>
+            </div>
+          </div>
+        </div>
+      )}
+
       {/* Mobile-Only Landscape Orientation Gate (shown in narrow portrait mode) */}
       {isPortraitMobile && !bypassRotate && (
         <div
           className="fixed inset-0 z-[90] flex flex-col items-center justify-center p-6 text-center gap-5"
           style={{ backgroundColor: 'rgba(8, 10, 18, 0.98)' }}
         >
-          <div className="w-20 h-20 rounded-3xl border-2 border-amber-400/60 bg-amber-400/10 flex items-center justify-center animate-pulse">
+          <div className="w-20 h-20 rounded-3xl border-2 border-amber-400/60 bg-amber-400/10 flex items-center justify-center">
             <Smartphone className="w-10 h-10 text-amber-400 rotate-90" />
           </div>
           <div className="space-y-2 max-w-xs">
             <h2 className="text-2xl font-black text-white">گوشی را افقی بچرخانید</h2>
             <p className="text-xs leading-relaxed text-zinc-300">
-              آرنا توپ‌های آتشین برای تجربه کنسولی و مسابقه‌ای در حالت افقی (Landscape) روی موبایل طراحی شده است.
+              بازی آتش‌میدان مخصوص موبایل و در حالت افقی طراحی شده است تا بهترین کنترل و روان‌ترین اجرا را تجربه کنید.
             </p>
           </div>
           <button

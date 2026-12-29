@@ -23,7 +23,7 @@ import {
   NetworkInfo,
   OpenRoomInfo,
 } from '../game/netClient';
-import { ArenaId, GameSnapshot, SHOP_ARENAS } from '../game/types';
+import { ArenaId, GameSnapshot, IS_ADMIN_BUILD, SHOP_ARENAS } from '../game/types';
 
 interface MultiplayerModalProps {
   snap: GameSnapshot;
@@ -467,20 +467,22 @@ export const MultiplayerModal: React.FC<MultiplayerModalProps> = ({
                     {isOffline || serverReachable === false ? (
                       <WifiOff className="w-3.5 h-3.5 text-rose-400 shrink-0" />
                     ) : (
-                      <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse shrink-0" />
+                      <span className="w-2 h-2 rounded-full bg-emerald-400 shrink-0" />
                     )}
                     <span className="text-zinc-300 truncate">
                       {isOffline ? (
                         <strong className="text-rose-300">اینترنت قطع است — اتاق عمومی نیاز به اینترنت دارد</strong>
                       ) : serverReachable === false ? (
-                        <strong className="text-rose-300">سرور در دسترس نیست</strong>
-                      ) : (
+                        <strong className="text-rose-300">سرور آنلاین در دسترس نیست</strong>
+                      ) : IS_ADMIN_BUILD ? (
                         <>
                           متصل به{' '}
                           <span dir="ltr" className="font-mono text-cyan-200 font-bold">
-                            {savedVps || 'سرور پیش‌فرض'}
+                            {savedVps || 'سرور ایران'}
                           </span>
                         </>
+                      ) : (
+                        <strong className="text-emerald-200">متصل به سرور آنلاین ایران</strong>
                       )}
                     </span>
                     {!isOffline && serverReachable !== false && (
@@ -499,13 +501,13 @@ export const MultiplayerModal: React.FC<MultiplayerModalProps> = ({
                     >
                       <RefreshCw className={`w-3 h-3 ${loadingRooms ? 'animate-spin' : ''}`} />
                     </button>
-                    {onOpenVpsSettings && (
+                    {IS_ADMIN_BUILD && onOpenVpsSettings && (
                       <button
                         type="button"
                         onClick={onOpenVpsSettings}
                         className="px-2.5 py-1 rounded-lg bg-white/12 hover:bg-white/22 text-cyan-200 font-black cursor-pointer whitespace-nowrap"
                       >
-                        تنظیم سرور VPS
+                        تنظیم سرور
                       </button>
                     )}
                   </div>
@@ -683,15 +685,15 @@ export const MultiplayerModal: React.FC<MultiplayerModalProps> = ({
                       <div className="h-full flex flex-col items-center justify-center text-center p-3 rounded-xl bg-black/40 border border-amber-400/25 gap-1.5">
                         <Server className="w-5 h-5 text-amber-400" />
                         <p className="text-[11px] text-amber-200 font-bold">
-                          هنوز به سرور VPS متصل نشده است
+                          ارتباط با سرور ایران برقرار نشد
                         </p>
-                        {onOpenVpsSettings && (
+                        {IS_ADMIN_BUILD && onOpenVpsSettings && (
                           <button
                             type="button"
                             onClick={onOpenVpsSettings}
                             className="px-2.5 py-1 rounded-lg bg-amber-400 text-zinc-950 text-[10px] font-black cursor-pointer"
                           >
-                            اتصال به سرور ایران
+                            تنظیم سرور
                           </button>
                         )}
                       </div>

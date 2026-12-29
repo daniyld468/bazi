@@ -212,8 +212,8 @@ export function buildEnvironment(
   root.add(sky);
   disposables.push(skyGeo, skyTex, skyMat);
 
-  // Sculpted Horizon Terrain Floor
-  const groundGeo = new THREE.PlaneGeometry(280, 280, 48, 48);
+  // Sculpted Horizon Terrain Floor (optimized segments for silky mobile FPS)
+  const groundGeo = new THREE.PlaneGeometry(280, 280, 28, 28);
   groundGeo.rotateX(-Math.PI / 2);
   const pos = groundGeo.attributes.position as THREE.BufferAttribute;
   for (let i = 0; i < pos.count; i++) {
@@ -286,58 +286,84 @@ export function buildEnvironment(
     buildings.computeBoundingSphere();
     root.add(buildings);
 
-    // Floating holographic ring halo high above Tokyo arena
-    const holoGeo = new THREE.TorusGeometry(28, 0.18, 8, 64);
+    // Tehran skyline + turquoise/gold Azadi-inspired arch monument!
+    const winMatGold = new THREE.MeshBasicMaterial({ color: 0xfbbf24 });
+    const archGroup = new THREE.Group();
+    const archMat = new THREE.MeshStandardMaterial({
+      color: 0xe2e8f0,
+      roughness: 0.42,
+      metalness: 0.2,
+    });
+    const pillarGeo = new THREE.CylinderGeometry(1.1, 2.8, 18, 6);
+    const leftP = new THREE.Mesh(pillarGeo, archMat);
+    leftP.position.set(-6.5, 6.4, 0);
+    leftP.rotation.z = -0.14;
+    const rightP = new THREE.Mesh(pillarGeo, archMat);
+    rightP.position.set(6.5, 6.4, 0);
+    rightP.rotation.z = 0.14;
+    const bridge = new THREE.Mesh(new THREE.BoxGeometry(14.5, 3.2, 4.2), archMat);
+    bridge.position.set(0, 13.8, 0);
+    const crown = new THREE.Mesh(new THREE.CylinderGeometry(1.6, 2.5, 4.8, 8), archMat);
+    crown.position.set(0, 17.6, 0);
+    const glowBand = new THREE.Mesh(new THREE.BoxGeometry(12.8, 0.45, 4.5), winMatCyan);
+    glowBand.position.set(0, 12.2, 0);
+    archGroup.add(leftP, rightP, bridge, crown, glowBand);
+    archGroup.position.set(0, -2.6, -42);
+    root.add(archGroup);
+
+    const holoGeo = new THREE.TorusGeometry(28, 0.18, 6, 48);
     holoGeo.rotateX(Math.PI / 2);
     const holoMat = new THREE.MeshBasicMaterial({
-      color: 0x22d3ee,
+      color: 0x14b8a6,
       transparent: true,
-      opacity: 0.48,
+      opacity: 0.42,
       blending: THREE.AdditiveBlending,
     });
     const holo = new THREE.Mesh(holoGeo, holoMat);
     holo.position.y = 24;
     root.add(holo);
-    disposables.push(bGeo, winTex, bMat, winMatCyan, winMatPink, stripGeo, holoGeo, holoMat);
+    disposables.push(bGeo, winTex, bMat, winMatCyan, winMatPink, winMatGold, stripGeo, archMat, pillarGeo, holoGeo, holoMat);
   } else {
-    // Desert monoliths, Arctic crystal glaciers, or Magma basalt peaks
+    // Iranian arena perimeter silhouettes:
+    // desert = Yazd Wind-Catchers (بادگیر), arctic = Isfahan Turquoise Domes (گنبد فیروزه‌ای), magma = Persepolis Columns & Fire Altars
     const spireGeo =
       arenaId === 'arctic'
-        ? new THREE.OctahedronGeometry(1, 0)
-        : new THREE.ConeGeometry(1, 1, arenaId === 'magma' ? 6 : 7);
+        ? new THREE.SphereGeometry(1, 12, 10, 0, Math.PI * 2, 0, Math.PI * 0.65)
+        : arenaId === 'magma'
+          ? new THREE.CylinderGeometry(0.62, 0.78, 1, 10)
+          : new THREE.BoxGeometry(1, 1, 1);
     if (arenaId !== 'arctic') spireGeo.translate(0, 0.5, 0);
     const spireMat = new THREE.MeshStandardMaterial({
-      color: arena.spireHex,
-      roughness: arenaId === 'arctic' ? 0.16 : 0.85,
-      metalness: arenaId === 'arctic' ? 0.35 : 0.08,
-      flatShading: true,
-      emissive: arenaId === 'magma' ? 0x450d04 : arenaId === 'arctic' ? 0x05283a : 0x000000,
-      emissiveIntensity: arenaId === 'magma' ? 0.52 : arenaId === 'arctic' ? 0.25 : 0,
+      color: arenaId === 'arctic' ? 0x14b8a6 : arenaId === 'magma' ? 0x5c4033 : 0xb58352,
+      roughness: arenaId === 'arctic' ? 0.2 : 0.82,
+      metalness: arenaId === 'arctic' ? 0.45 : 0.1,
+      emissive: arenaId === 'magma' ? 0x451205 : arenaId === 'arctic' ? 0x063742 : 0x261206,
+      emissiveIntensity: arenaId === 'magma' ? 0.42 : arenaId === 'arctic' ? 0.35 : 0.15,
     });
-    const spireCount = 32;
+    const spireCount = 22;
     const spires = new THREE.InstancedMesh(spireGeo, spireMat, spireCount);
     const dummy = new THREE.Object3D();
     const color = new THREE.Color();
     for (let i = 0; i < spireCount; i++) {
-      const a = (i / spireCount) * Math.PI * 2 + (Math.random() - 0.5) * 0.12;
-      const r = 40 + Math.random() * 52;
-      const h = 10 + Math.random() * 25;
-      const w = 3.5 + Math.random() * 7.4;
+      const a = (i / spireCount) * Math.PI * 2 + (Math.random() - 0.5) * 0.09;
+      const r = 36 + (i % 3) * 11;
+      const h = arenaId === 'arctic' ? 5.5 + (i % 3) * 2.2 : 12 + (i % 4) * 4.5;
+      const w = arenaId === 'arctic' ? 4.4 + (i % 3) * 1.4 : arenaId === 'magma' ? 2.2 : 3.0 + (i % 2) * 1.2;
       dummy.position.set(
         Math.cos(a) * r,
-        arenaId === 'arctic' ? h * 0.3 - 2 : -3.2,
+        arenaId === 'arctic' ? 0.8 : -2.6,
         Math.sin(a) * r,
       );
-      dummy.rotation.set(0, Math.random() * Math.PI, (Math.random() - 0.5) * 0.14);
-      dummy.scale.set(w, h, w * (0.75 + Math.random() * 0.45));
+      dummy.rotation.set(0, -a, 0);
+      dummy.scale.set(w, h, arenaId === 'desert' ? w * 0.58 : w);
       dummy.updateMatrix();
       spires.setMatrixAt(i, dummy.matrix);
       if (arenaId === 'arctic') {
-        color.setHSL(0.53 + Math.random() * 0.05, 0.68, 0.62 + Math.random() * 0.2);
+        color.setHex(i % 2 === 0 ? 0x14b8a6 : 0x0284c7);
       } else if (arenaId === 'magma') {
-        color.setHSL(0.02, 0.28, 0.12 + Math.random() * 0.1);
+        color.setHex(i % 2 === 0 ? 0x6b4c3b : 0x4a342a);
       } else {
-        color.setHSL(0.045 + Math.random() * 0.03, 0.36, 0.24 + Math.random() * 0.13);
+        color.setHex(i % 2 === 0 ? 0xc28f5e : 0xa67346);
       }
       spires.setColorAt(i, color);
     }
@@ -347,22 +373,34 @@ export function buildEnvironment(
     root.add(spires);
     disposables.push(spireGeo, spireMat);
 
-    // Arena signature atmospheric ring
+    // Arena signature atmospheric Iranian accents
     if (arenaId === 'magma') {
-      const lavaGeo = new THREE.RingGeometry(22.5, 34, 56);
+      const lavaGeo = new THREE.RingGeometry(22.5, 33, 44);
       lavaGeo.rotateX(-Math.PI / 2);
-      lavaMat = new THREE.MeshBasicMaterial({ color: 0xff4d00, transparent: true, opacity: 0.92 });
+      lavaMat = new THREE.MeshBasicMaterial({ color: 0xf97316, transparent: true, opacity: 0.85 });
       const lava = new THREE.Mesh(lavaGeo, lavaMat);
       lava.position.y = -2.18;
       root.add(lava);
-      disposables.push(lavaGeo, lavaMat);
+      // 4 Persepolis Brass Fire Altars (آتشدان) at arena corners
+      const bowlGeo = new THREE.CylinderGeometry(1.4, 0.75, 1.3, 8);
+      const flameGeo = new THREE.ConeGeometry(0.95, 2.5, 7);
+      const bowlMat = new THREE.MeshStandardMaterial({ color: 0x78350f, metalness: 0.8, roughness: 0.28 });
+      const flameMat = new THREE.MeshBasicMaterial({ color: 0xfbbf24, transparent: true, opacity: 0.9 });
+      for (const [fx, fz] of [[-12, -16], [12, -16], [-12, 16], [12, 16]]) {
+        const bowl = new THREE.Mesh(bowlGeo, bowlMat);
+        bowl.position.set(fx, 1.4, fz);
+        const flame = new THREE.Mesh(flameGeo, flameMat);
+        flame.position.set(fx, 3.1, fz);
+        root.add(bowl, flame);
+      }
+      disposables.push(lavaGeo, lavaMat, bowlGeo, flameGeo, bowlMat, flameMat);
     } else if (arenaId === 'arctic') {
-      const haloGeo = new THREE.TorusGeometry(30, 0.22, 8, 56);
+      const haloGeo = new THREE.TorusGeometry(30, 0.22, 6, 48);
       haloGeo.rotateX(Math.PI / 2);
       const haloMat = new THREE.MeshBasicMaterial({
-        color: 0x34d399,
+        color: 0x2dd4bf,
         transparent: true,
-        opacity: 0.4,
+        opacity: 0.36,
         blending: THREE.AdditiveBlending,
       });
       const halo = new THREE.Mesh(haloGeo, haloMat);
@@ -1030,16 +1068,25 @@ export function buildStriker(
   body.add(athlete);
 
   const pbr = getSharedPbrMaps(maxAnisotropy);
-  const armorMat = new THREE.MeshPhysicalMaterial({
-    color: armorHex,
-    normalMap: pbr.armorNormal,
-    normalScale: new THREE.Vector2(0.85, 0.85),
-    roughnessMap: pbr.armorRough,
-    roughness: skinId === 'valkyrie' ? 0.34 : 0.48,
-    metalness: skinId === 'titan' ? 0.92 : 0.72,
-    clearcoat: isLowPerf ? 0.25 : 0.88,
-    clearcoatRoughness: 0.16,
-  });
+  const armorMat = isLowPerf
+    ? new THREE.MeshStandardMaterial({
+        color: armorHex,
+        normalMap: pbr.armorNormal,
+        normalScale: new THREE.Vector2(0.75, 0.75),
+        roughnessMap: pbr.armorRough,
+        roughness: skinId === 'valkyrie' ? 0.3 : 0.42,
+        metalness: skinId === 'titan' ? 0.9 : 0.74,
+      })
+    : new THREE.MeshPhysicalMaterial({
+        color: armorHex,
+        normalMap: pbr.armorNormal,
+        normalScale: new THREE.Vector2(0.85, 0.85),
+        roughnessMap: pbr.armorRough,
+        roughness: skinId === 'valkyrie' ? 0.34 : 0.48,
+        metalness: skinId === 'titan' ? 0.92 : 0.72,
+        clearcoat: 0.88,
+        clearcoatRoughness: 0.16,
+      });
   const undersuitMat = new THREE.MeshStandardMaterial({
     color: 0x0b1120,
     normalMap: pbr.armorNormal,
@@ -1047,22 +1094,36 @@ export function buildStriker(
     roughness: 0.86,
     metalness: 0.12,
   });
-  const trimMat = new THREE.MeshPhysicalMaterial({
-    color: trimHex,
-    roughness: 0.18,
-    metalness: 0.94,
-    clearcoat: isLowPerf ? 0 : 0.7,
-    clearcoatRoughness: 0.1,
-  });
-  const visorGlassMat = new THREE.MeshPhysicalMaterial({
-    color: 0x050b18,
-    emissive: primaryHex,
-    emissiveIntensity: 0.35,
-    roughness: 0.06,
-    metalness: 0.85,
-    clearcoat: 1.0,
-    clearcoatRoughness: 0.04,
-  });
+  const trimMat = isLowPerf
+    ? new THREE.MeshStandardMaterial({
+        color: trimHex,
+        roughness: 0.18,
+        metalness: 0.92,
+      })
+    : new THREE.MeshPhysicalMaterial({
+        color: trimHex,
+        roughness: 0.18,
+        metalness: 0.94,
+        clearcoat: 0.7,
+        clearcoatRoughness: 0.1,
+      });
+  const visorGlassMat = isLowPerf
+    ? new THREE.MeshStandardMaterial({
+        color: 0x050b18,
+        emissive: primaryHex,
+        emissiveIntensity: 0.45,
+        roughness: 0.08,
+        metalness: 0.88,
+      })
+    : new THREE.MeshPhysicalMaterial({
+        color: 0x050b18,
+        emissive: primaryHex,
+        emissiveIntensity: 0.35,
+        roughness: 0.06,
+        metalness: 0.85,
+        clearcoat: 1.0,
+        clearcoatRoughness: 0.04,
+      });
   const coreMat = new THREE.MeshStandardMaterial({
     color: primaryHex,
     emissive: primaryHex,
@@ -1514,26 +1575,37 @@ export function buildSolarBall(
     roughness: 0.38,
     metalness: 0.25,
   });
-  const core = new THREE.Mesh(new THREE.SphereGeometry(ARENA.BALL_RADIUS * 0.9, 32, 24), coreMat);
+  const core = new THREE.Mesh(new THREE.SphereGeometry(ARENA.BALL_RADIUS * 0.9, isLowPerf ? 20 : 28, isLowPerf ? 16 : 22), coreMat);
   core.position.y = ARENA.BALL_RADIUS + 0.06;
   core.castShadow = !isLowPerf;
   root.add(core);
 
-  const shellMat = new THREE.MeshPhysicalMaterial({
-    color: skin.ringHex,
-    normalMap: pbr.ballNormal,
-    normalScale: new THREE.Vector2(0.5, 0.5),
-    emissive: skin.emissiveHex,
-    emissiveIntensity: 0.45,
-    transparent: true,
-    opacity: 0.32,
-    roughness: 0.08,
-    metalness: 0.15,
-    clearcoat: isLowPerf ? 0 : 1.0,
-    clearcoatRoughness: 0.05,
-    depthWrite: false,
-  });
-  const shell = new THREE.Mesh(new THREE.SphereGeometry(ARENA.BALL_RADIUS, 28, 22), shellMat);
+  const shellMat = isLowPerf
+    ? new THREE.MeshStandardMaterial({
+        color: skin.ringHex,
+        emissive: skin.emissiveHex,
+        emissiveIntensity: 0.55,
+        transparent: true,
+        opacity: 0.32,
+        roughness: 0.1,
+        metalness: 0.22,
+        depthWrite: false,
+      })
+    : new THREE.MeshPhysicalMaterial({
+        color: skin.ringHex,
+        normalMap: pbr.ballNormal,
+        normalScale: new THREE.Vector2(0.5, 0.5),
+        emissive: skin.emissiveHex,
+        emissiveIntensity: 0.45,
+        transparent: true,
+        opacity: 0.32,
+        roughness: 0.08,
+        metalness: 0.15,
+        clearcoat: 1.0,
+        clearcoatRoughness: 0.05,
+        depthWrite: false,
+      });
+  const shell = new THREE.Mesh(new THREE.SphereGeometry(ARENA.BALL_RADIUS, isLowPerf ? 18 : 26, isLowPerf ? 14 : 20), shellMat as THREE.Material);
   shell.position.y = ARENA.BALL_RADIUS + 0.06;
   shell.renderOrder = 4;
   root.add(shell);
@@ -1542,12 +1614,12 @@ export function buildSolarBall(
   const auraMat = new THREE.MeshBasicMaterial({
     color: skin.emissiveHex,
     transparent: true,
-    opacity: isLowPerf ? 0.16 : 0.25,
+    opacity: isLowPerf ? 0.22 : 0.25,
     blending: THREE.AdditiveBlending,
     depthWrite: false,
     side: THREE.BackSide,
   });
-  const aura = new THREE.Mesh(new THREE.SphereGeometry(ARENA.BALL_RADIUS * 1.65, 18, 14), auraMat);
+  const aura = new THREE.Mesh(new THREE.SphereGeometry(ARENA.BALL_RADIUS * 1.65, 14, 12), auraMat);
   aura.position.y = ARENA.BALL_RADIUS + 0.06;
   root.add(aura);
 
@@ -1559,20 +1631,21 @@ export function buildSolarBall(
     blending: THREE.AdditiveBlending,
     depthWrite: false,
   });
-  const ringA = new THREE.Mesh(new THREE.TorusGeometry(ARENA.BALL_RADIUS * 1.24, 0.038, 10, 36), ringMat);
+  const ringA = new THREE.Mesh(new THREE.TorusGeometry(ARENA.BALL_RADIUS * 1.24, 0.038, 8, 28), ringMat);
   ringA.position.y = ARENA.BALL_RADIUS + 0.06;
   root.add(ringA);
 
-  const ringB = new THREE.Mesh(new THREE.TorusGeometry(ARENA.BALL_RADIUS * 1.12, 0.028, 10, 32), ringMat);
+  const ringB = new THREE.Mesh(new THREE.TorusGeometry(ARENA.BALL_RADIUS * 1.12, 0.028, 8, 24), ringMat);
   ringB.position.y = ARENA.BALL_RADIUS + 0.06;
   ringB.rotation.x = Math.PI / 2;
   root.add(ringB);
 
-  const light = new THREE.PointLight(skin.emissiveHex, 9.0, 16, 1.35);
+  const light = new THREE.PointLight(skin.emissiveHex, isLowPerf ? 0 : 8.5, isLowPerf ? 1 : 15, 1.35);
+  light.visible = !isLowPerf;
   light.position.y = ARENA.BALL_RADIUS + 0.48;
   root.add(light);
 
-  return { root, core, coreMat, shellMat, auraMat, ringA, ringB, light, shadow, tracker };
+  return { root, core, coreMat, shellMat: shellMat as THREE.MeshPhysicalMaterial, auraMat, ringA, ringB, light, shadow, tracker };
 }
 
 export function buildShieldWall(zPos: number): THREE.Group {
@@ -1651,8 +1724,8 @@ export function buildPowerUpMesh(type: PowerUpType): PowerUpVisual {
   beacon.position.y = 0.03;
   root.add(beacon);
 
-  const light = new THREE.PointLight(meta.colorHex, 3.4, 6.5, 1.8);
-  light.position.y = 0.92;
+  const light = new THREE.PointLight(meta.colorHex, 0, 1, 1.8);
+  light.visible = false;
   root.add(light);
 
   return { root, crystal, ring, beacon, light };

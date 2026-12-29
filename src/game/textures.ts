@@ -147,42 +147,56 @@ export function createCourtTexture(arenaId: ArenaId, maxAnisotropy: number): THR
   ctx.lineTo(canvas.width - 24, midY);
   ctx.stroke();
 
-  // Center emblem (sports arena compass sun)
+  // Center emblem (Iranian 8-point Shamsa geometric medallion)
   const cx = canvas.width / 2;
   ctx.save();
   ctx.translate(cx, midY);
-  const radGlow = ctx.createRadialGradient(0, 0, 80, 0, 0, 250);
-  radGlow.addColorStop(0, `rgba(${p2Rgb}, 0.2)`);
-  radGlow.addColorStop(0.55, `rgba(${p1Rgb}, 0.12)`);
+  const radGlow = ctx.createRadialGradient(0, 0, 72, 0, 0, 260);
+  radGlow.addColorStop(0, `rgba(${p2Rgb}, 0.24)`);
+  radGlow.addColorStop(0.52, `rgba(${p1Rgb}, 0.16)`);
   radGlow.addColorStop(1, 'rgba(0,0,0,0)');
   ctx.fillStyle = radGlow;
-  ctx.beginPath(); ctx.arc(0, 0, 250, 0, Math.PI * 2); ctx.fill();
+  ctx.beginPath(); ctx.arc(0, 0, 260, 0, Math.PI * 2); ctx.fill();
 
-  ctx.strokeStyle = `rgba(${p2Rgb}, 0.8)`;
-  ctx.lineWidth = 6;
-  ctx.beginPath(); ctx.arc(0, 0, 162, 0, Math.PI * 2); ctx.stroke();
+  // Outer lapis/turquoise medallion ring
+  ctx.strokeStyle = `rgba(${p1Rgb}, 0.85)`;
+  ctx.lineWidth = 7;
+  ctx.beginPath(); ctx.arc(0, 0, 178, 0, Math.PI * 2); ctx.stroke();
 
-  ctx.strokeStyle = `rgba(${p1Rgb}, 0.72)`;
+  ctx.strokeStyle = `rgba(${p2Rgb}, 0.82)`;
   ctx.lineWidth = 4;
-  ctx.setLineDash([18, 12]);
-  ctx.beginPath(); ctx.arc(0, 0, 184, 0, Math.PI * 2); ctx.stroke();
-  ctx.setLineDash([]);
+  ctx.beginPath(); ctx.arc(0, 0, 160, 0, Math.PI * 2); ctx.stroke();
 
-  ctx.strokeStyle = 'rgba(255,255,255,0.22)';
-  ctx.lineWidth = 3;
+  // Classic Persian Girih 8-pointed star (two rotated interlocking squares)
+  for (let rot = 0; rot < 2; rot++) {
+    ctx.save();
+    ctx.rotate(rot * (Math.PI / 4));
+    ctx.strokeStyle = rot === 0 ? `rgba(${p2Rgb}, 0.72)` : `rgba(${p1Rgb}, 0.78)`;
+    ctx.lineWidth = 5;
+    const s = 112;
+    ctx.strokeRect(-s, -s, s * 2, s * 2);
+    ctx.restore();
+  }
+
+  // 16 fine Shamsa sun rays
+  ctx.strokeStyle = 'rgba(255, 240, 195, 0.28)';
+  ctx.lineWidth = 2.5;
   for (let i = 0; i < 16; i++) {
     const a = (Math.PI * 2 * i) / 16;
     ctx.beginPath();
-    ctx.moveTo(Math.cos(a) * 86, Math.sin(a) * 86);
-    ctx.lineTo(Math.cos(a) * 148, Math.sin(a) * 148);
+    ctx.moveTo(Math.cos(a) * 68, Math.sin(a) * 68);
+    ctx.lineTo(Math.cos(a) * 144, Math.sin(a) * 144);
     ctx.stroke();
   }
 
-  ctx.strokeStyle = 'rgba(255,245,220,0.68)';
+  // Inner turquoise tile rosette
+  ctx.fillStyle = `rgba(${p1Rgb}, 0.16)`;
+  ctx.beginPath(); ctx.arc(0, 0, 72, 0, Math.PI * 2); ctx.fill();
+  ctx.strokeStyle = 'rgba(254, 243, 199, 0.82)';
   ctx.lineWidth = 5;
-  ctx.beginPath(); ctx.arc(0, 0, 74, 0, Math.PI * 2); ctx.stroke();
-  ctx.fillStyle = 'rgba(255,245,220,0.75)';
-  ctx.beginPath(); ctx.arc(0, 0, 16, 0, Math.PI * 2); ctx.fill();
+  ctx.beginPath(); ctx.arc(0, 0, 72, 0, Math.PI * 2); ctx.stroke();
+  ctx.fillStyle = 'rgba(254, 240, 138, 0.9)';
+  ctx.beginPath(); ctx.arc(0, 0, 18, 0, Math.PI * 2); ctx.fill();
   ctx.restore();
 
   // Penalty arcs & boxes + face-off dots
@@ -514,11 +528,11 @@ export function createLedBoardTexture(arenaId: ArenaId, maxAnisotropy: number): 
     ctx.stroke();
   }
 
-  ctx.font = '900 36px system-ui, sans-serif';
+  ctx.font = '900 36px Vazirmatn, system-ui, sans-serif';
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
-  ctx.fillStyle = '#ffffff';
-  ctx.fillText('SOLAR STRIKER  ·  ARENA PRO  ·  CUP 3D', 512, 48);
+  ctx.fillStyle = '#fef3c7';
+  ctx.fillText('آتش‌میدان   ✦   نبرد پهلوانان   ✦   جام ایران', 512, 48);
 
   const tex = new THREE.CanvasTexture(canvas);
   tex.wrapS = THREE.RepeatWrapping;

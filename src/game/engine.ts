@@ -51,6 +51,7 @@ import {
   WHEEL_SLICES,
 } from './types';
 import {
+  AccountUser,
   ArenaNetClient,
   LeaderboardSubmitPayload,
   NetRole,
@@ -307,8 +308,8 @@ export class SolarStrikerEngine {
     const targetDpr = this.isSoftwareGl
       ? 1
       : this.isMobile
-        ? Math.min(window.devicePixelRatio || 1, 1.35)
-        : Math.min(window.devicePixelRatio || 1, 2);
+        ? Math.min(window.devicePixelRatio || 1, 1.15)
+        : Math.min(window.devicePixelRatio || 1, 1.75);
     this.renderer.setPixelRatio(targetDpr);
     this.renderer.setSize(width, height);
     this.renderer.shadowMap.enabled = !this.isSoftwareGl;
@@ -349,7 +350,7 @@ export class SolarStrikerEngine {
     keyLight.position.set(14, 24, 14);
     if (!this.isSoftwareGl) {
       keyLight.castShadow = true;
-      const shSize = this.isMobile ? 1024 : 2048;
+      const shSize = this.isMobile ? 512 : 1024;
       keyLight.shadow.mapSize.set(shSize, shSize);
       keyLight.shadow.camera.left = -16;
       keyLight.shadow.camera.right = 16;
@@ -835,10 +836,55 @@ export class SolarStrikerEngine {
   }
 
   public setPlayerName(name: string): void {
-    const clean = name.trim().slice(0, 16);
+    const clean = name.trim().slice(0, 18);
     if (!clean) return;
     this.stats.playerName = clean;
     persistSavedStats(this.stats);
+    this.emitSnapshot(true);
+  }
+
+  public applyAccountUser(user: AccountUser): void {
+    this.stats.playerId = user.playerId;
+    this.stats.playerName = user.displayName;
+    this.stats.coins = user.coins;
+    this.stats.xp = user.xp;
+    this.stats.mmr = user.mmr;
+    this.stats.wins = user.wins;
+    this.stats.losses = user.losses;
+    this.stats.bestStreak = Math.max(this.stats.bestStreak, user.bestStreak);
+    this.stats.bestSurvivalRally = Math.max(this.stats.bestSurvivalRally, user.bestSurvivalRally);
+    this.stats.fastestShotKmh = Math.max(this.stats.fastestShotKmh, user.fastestShotKmh);
+    this.stats.totalGoals = Math.max(this.stats.totalGoals, user.totalGoals);
+    this.stats.cupsWon = Math.max(this.stats.cupsWon, user.cupsWon);
+    if (Array.isArray(user.unlockedArenas) && user.unlockedArenas.length) {
+      this.stats.unlockedArenas = user.unlockedArenas as ArenaId[];
+    }
+    if (Array.isArray(user.unlockedSkins) && user.unlockedSkins.length) {
+      this.stats.unlockedSkins = user.unlockedSkins as StrikerSkinId[];
+    }
+    if (Array.isArray(user.unlockedBalls) && user.unlockedBalls.length) {
+      this.stats.unlockedBalls = user.unlockedBalls as BallSkinId[];
+    }
+    if (Array.isArray(user.unlockedTrails) && user.unlockedTrails.length) {
+      this.stats.unlockedTrails = user.unlockedTrails as TrailId[];
+    }
+    if (Array.isArray(user.unlockedGoalFx) && user.unlockedGoalFx.length) {
+      this.stats.unlockedGoalFx = user.unlockedGoalFx as GoalFxId[];
+    }
+    if (user.upgrades) {
+      this.stats.upgrades = { ...user.upgrades };
+    }
+    const prevArena = this.stats.equippedArena;
+    const prevSkin = this.stats.equippedSkin;
+    this.stats.equippedArena = (user.equippedArena as ArenaId) || 'desert';
+    this.stats.equippedSkin = (user.equippedSkin as StrikerSkinId) || 'striker';
+    this.stats.equippedBall = (user.equippedBall as BallSkinId) || 'solar';
+    this.stats.equippedTrail = (user.equippedTrail as TrailId) || 'solar';
+    this.stats.equippedGoalFx = (user.equippedGoalFx as GoalFxId) || 'volcano';
+    persistSavedStats(this.stats);
+    if (this.stats.equippedArena !== prevArena) this.rebuildArenaVisuals(this.stats.equippedArena);
+    else if (this.stats.equippedSkin !== prevSkin) this.rebuildStrikers();
+    this.rebuildBallsVisuals();
     this.emitSnapshot(true);
   }
 
@@ -2930,8 +2976,10 @@ export class SolarStrikerEngine {
       b.visual.coreMat.emissiveIntensity = b.fire ? 2.9 : 1.9;
       b.visual.auraMat.color.setHex(activeColorHex);
       b.visual.auraMat.opacity = b.fire ? 0.34 + Math.sin(this.elapsed * 18) * 0.08 : 0.2;
-      b.visual.light.color.setHex(b.fire ? ballSkin.fireHex : ballSkin.emissiveHex);
-      b.visual.light.intensity = b.fire ? 12.5 : 8.2;
+      if (!this.useLowPerfVisuals) {
+        b.visual.light.color.setHex(b.fire ? ballSkin.fireHex : ballSkin.emissiveHex);
+        b.visual.light.intensity = b.fire ? 12.0 : 8.0;
+      }
 
       b.visual.ringA.rotation.y += dt * (b.fire ? 11 : 4.5);
       b.visual.ringA.rotation.x += dt * 2.2;
